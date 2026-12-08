@@ -28,8 +28,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 
 # Runtime: only what's actually needed to run the app. libgl1 and
-# libglib2.0-0 are not optional here despite opencv-python-headless's
-# name -- mediapipe's native backend still links against them even
+# libglib2.0-0 are not optional here: MediaPipe's OpenCV dependency
+# and native backend link against them even
 # with no display attached (confirmed by this image's own build/run
 # below, not assumed).
 FROM python:3.11-slim@sha256:9534e5a8e315485d4061ed659af0fd78a284c015f9b73661b41d6bab25604534 AS runtime

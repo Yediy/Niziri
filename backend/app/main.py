@@ -6,8 +6,9 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Literal
 
 from asyncpg.exceptions import UniqueViolationError
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from redis.exceptions import RedisError
 
@@ -84,6 +85,21 @@ app = FastAPI(
     openapi_url="/openapi.json" if settings.enable_docs else None,
     lifespan=lifespan,
 )
+
+@app.middleware("http")
+async def block_beta_face_uploads(request: Request, call_next):
+    # Gate both submission routes before body parsing. The async image
+    # storage flag alone does not disable the older synchronous route.
+    if (
+        settings.account_only_beta
+        and request.method == "POST"
+        and request.url.path.rstrip("/") in {"/analyze", "/api/v2/analyses"}
+    ):
+        return JSONResponse(
+            status_code=503, content={"detail": "Face scans are unavailable in this beta."}
+        )
+    return await call_next(request)
+
 
 app.add_middleware(
     CORSMiddleware,

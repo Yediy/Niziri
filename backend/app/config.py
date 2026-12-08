@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     environment: str = "development"
+    # Account-only clients are not a security boundary. In beta, the
+    # server must refuse face-image submissions even from older apps.
+    account_only_beta: bool = False
 
     jwt_secret: str
     redis_url: str

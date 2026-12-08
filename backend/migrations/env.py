@@ -5,6 +5,15 @@ from alembic import context
 
 config = context.config
 
+# SQLAlchemy 2.1 resolves a bare PostgreSQL DSN to psycopg (v3). The
+# migration image ships psycopg2, not psycopg. Make the driver explicit
+# while preserving the host, credentials, query parameters, and any
+# explicitly selected driver. Escape ConfigParser interpolation.
+url = config.get_main_option("sqlalchemy.url")
+if url and url.startswith("postgresql://"):
+    url = url.replace("postgresql://", "postgresql+psycopg2://", 1)
+    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 

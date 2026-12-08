@@ -75,7 +75,8 @@ Set up an isolated Railway environment or project, not another app pointed at
 the live database. Use a fresh Postgres and Redis, least-privilege runtime
 database credentials, and the repository's migration procedure. For a public
 HTTPS preview, apply the same production-mode safeguards (including disabled
-API docs, exact allowed browser origins, and independent secrets). Keep
+API docs, exact allowed browser origins, and independent secrets). Set
+`ACCOUNT_ONLY_BETA=true` to block both upload routes before reading an image. Keep
 `ASYNC_IMAGE_STORAGE_ENABLED=false` and `REVENUECAT_BILLING_ENABLED=false`.
 
 Use the existing backend container for both services. The API uses its normal

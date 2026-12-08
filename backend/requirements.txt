@@ -30,7 +30,9 @@ httpx==0.27.0
 # durable jobs table, never persisted there in plaintext.
 cryptography==50.0.1
 Pillow==12.3.0
-mediapipe==0.10.14
-opencv-python-headless==4.10.0.84
+# Keep the legacy Face Mesh API for now. Use MediaPipe's own OpenCV
+# distribution; installing two wheels that both provide cv2 is ambiguous.
+mediapipe==0.10.21
+opencv-contrib-python==4.10.0.84
 numpy==1.26.4
 sentry-sdk[fastapi]==2.13.0
