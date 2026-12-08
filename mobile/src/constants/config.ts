@@ -79,3 +79,7 @@ export const REVENUECAT_ENABLED = process.env.EXPO_PUBLIC_REVENUECAT_ENABLED ===
 export const REVENUECAT_IOS_API_KEY = process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY;
 export const REVENUECAT_ANDROID_API_KEY = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY;
 export const REVENUECAT_ENTITLEMENT_ID = process.env.EXPO_PUBLIC_REVENUECAT_ENTITLEMENT_ID || "premium";
+
+// Account-only beta profiles explicitly disable camera/upload. Existing
+// environments retain their current behavior; the API still enforces consent.
+export const PHOTO_ANALYSIS_ENABLED = process.env.EXPO_PUBLIC_PHOTO_ANALYSIS_ENABLED !== "false";

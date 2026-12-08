@@ -1,0 +1,51 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { validateBeta } from "./beta-readiness.mjs";
+
+const easConfig = JSON.parse(fs.readFileSync(new URL("../eas.json", import.meta.url), "utf8"));
+const appConfig = { expo: {
+  extra: { eas: { projectId: "123e4567-e89b-42d3-a456-426614174000" } },
+  android: { package: "com.acme.skincare" },
+  ios: { bundleIdentifier: "com.acme.skincare" },
+} };
+const env = { EXPO_PUBLIC_API_BASE_URL: "https://beta.acme.test" };
+const check = (overrides = {}) => validateBeta({ appConfig, easConfig, env, ...overrides });
+
+test("Android preview APK and Google Play closed-test bundle pass without billing keys", () => {
+  assert.deepEqual(check(), []);
+  assert.deepEqual(check({ profile: "play-closed" }), []);
+});
+test("iOS preview works independently of the Android identifier; Play remains Android-only", () => {
+  const iosOnly = structuredClone(appConfig);
+  delete iosOnly.expo.android;
+  assert.deepEqual(check({ appConfig: iosOnly, platform: "ios" }), []);
+  assert.match(check({ profile: "play-closed", platform: "ios" })[0], /Android/);
+});
+test("rejects guesses and missing build identity", () => {
+  const { expo } = structuredClone(appConfig);
+  delete expo.extra;
+  expo.android.package = "com.example.app";
+  assert.match(check({ appConfig: { expo } }).join("\n"), /projectId[\s\S]*android.package/);
+});
+test("rejects missing, local, placeholder and non-origin API addresses", () => {
+  for (const url of ["", "http://beta.acme.test", "https://localhost", "https://127.0.0.1",
+    "https://10.0.0.1", "https://api.example.com", "https://beta.acme.test/docs",
+    "https://beta.acme.test/?x=y", "https://test:pass@beta.acme.test"]) {
+    assert.match(check({ env: { EXPO_PUBLIC_API_BASE_URL: url } }).join("\n"), /HTTPS test API origin/, url);
+  }
+});
+test("does not permit billing credentials to turn purchases on in a beta", () => {
+  assert.match(check({ env: { ...env, EXPO_PUBLIC_REVENUECAT_ENABLED: "true" } }).join("\n"), /Paid features/);
+});
+test("does not permit the beta environment to turn face-photo uploads on", () => {
+  assert.match(check({ env: { ...env, EXPO_PUBLIC_PHOTO_ANALYSIS_ENABLED: "true" } }).join("\n"), /Face-photo/);
+});
+test("rejects a wrong artifact type and a broken store link", () => {
+  const eas = structuredClone(easConfig);
+  eas.build.preview.android.buildType = "app-bundle";
+  delete eas.build.preview.env.EXPO_PUBLIC_SUPPORT_URL;
+  const failed = check({ easConfig: eas }).join("\n");
+  assert.match(failed, /output a apk/);
+  assert.match(failed, /SUPPORT_URL/);
+});

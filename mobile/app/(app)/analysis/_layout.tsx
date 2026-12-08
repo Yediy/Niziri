@@ -1,5 +1,11 @@
-import { Stack } from "expo-router";
+import { Stack, useRouter } from "expo-router";
 import React from "react";
+import { Text } from "react-native";
+
+import { Button } from "@/components/button";
+import { Screen } from "@/components/screen";
+import { PHOTO_ANALYSIS_ENABLED } from "@/constants/config";
+import { useTheme } from "@/theme/theme-provider";
 
 /**
  * The (app) group's own layout already guarantees current
@@ -14,5 +20,18 @@ import React from "react";
  * from there -- see app/(app)/analysis/capture.tsx.
  */
 export default function AnalysisLayout() {
+  const router = useRouter();
+  const theme = useTheme();
+  if (!PHOTO_ANALYSIS_ENABLED) {
+    return (
+      <Screen>
+        <Text style={[theme.typography.title, { color: theme.colors.foreground }]}>Scans are off in this beta</Text>
+        <Text style={[theme.typography.body, { color: theme.colors.muted }]}>
+          This build does not take or upload face photos.
+        </Text>
+        <Button label="Back to home" onPress={() => router.replace("/(app)")} />
+      </Screen>
+    );
+  }
   return <Stack screenOptions={{ headerShown: false }} />;
 }

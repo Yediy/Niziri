@@ -52,7 +52,9 @@
     "lint": "eslint .",
     "test": "jest",
     "test:watch": "jest --watch",
-    "test:release": "node --test scripts/release-readiness.test.mjs",
+    "test:release": "node --test scripts/release-readiness.test.mjs scripts/beta-readiness.test.mjs",
+    "beta:check": "node scripts/beta-readiness.mjs",
+    "eas-build-post-install": "node scripts/beta-readiness.mjs --eas-hook",
     "release:check": "node scripts/release-readiness.mjs"
   },
   "jest": {
