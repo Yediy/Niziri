@@ -13,6 +13,8 @@ recipient email or the reset URL it's asked to send -- see
 ACCOUNT_RECOVERY_ARCHITECTURE.md's "what must never be logged" section.
 """
 import logging
+import os
+from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 from abc import ABC, abstractmethod
 from typing import List, Optional
 
@@ -143,6 +145,33 @@ class InMemoryTransactionalEmailService(TransactionalEmailService):
         self.sent.append({"to_email": to_email, "reset_url": reset_url, "idempotency_key": idempotency_key})
 
 
+class SingleInboxBetaResetEmailService(TransactionalEmailService):
+    """Fail closed: this staging worker may send to exactly one configured inbox."""
+
+    def __init__(self, provider: TransactionalEmailService, recipient: str, reset_base: str):
+        self._provider = provider
+        self._recipient = recipient.strip().casefold()
+        self._reset_base = urlsplit(reset_base)
+
+    async def send_password_reset(self, *, to_email: str, reset_url: str, idempotency_key: str) -> None:
+        if not self._recipient or to_email.strip().casefold() != self._recipient:
+            logger.info("password_reset_email_skipped: outside the staging test inbox")
+            return
+        base, url = self._reset_base, urlsplit(reset_url)
+        token = parse_qs(url.query).get("token", [])
+        if (base.scheme != "https" or not base.hostname or not base.hostname.startswith("beta-web-")
+                or not base.hostname.endswith(".up.railway.app") or base.path != "/reset-password"
+                or base.netloc != url.netloc or base.scheme != url.scheme or base.path != url.path
+                or base.query or base.fragment or url.fragment or len(token) != 1
+                or base.username or base.password or base.port is not None):
+            raise TransactionalEmailError("Invalid staging reset link")
+        # Fragments stay out of the initial HTTP request and edge request logs.
+        protected_link = urlunsplit((base.scheme, base.netloc, base.path, "", urlencode({"token": token[0]})))
+        await self._provider.send_password_reset(
+            to_email=self._recipient, reset_url=protected_link, idempotency_key=idempotency_key
+        )
+
+
 def build_transactional_email_service() -> TransactionalEmailService:
     """Composition-root factory (app/main.py), mirroring
     build_entitlement_service's own shape (app/domain/entitlement.py):
@@ -158,8 +187,13 @@ def build_transactional_email_service() -> TransactionalEmailService:
     from app.config import settings
 
     if settings.email_provider == "resend":
-        return ResendTransactionalEmailService(
+        provider = ResendTransactionalEmailService(
             api_key=settings.resend_api_key or "",
             from_email=settings.password_reset_from_email or "",
         )
+        if settings.account_only_beta or settings.environment.lower() == "staging":
+            return SingleInboxBetaResetEmailService(
+                provider, os.environ.get("BETA_PASSWORD_RESET_RECIPIENT", ""), settings.password_reset_url_base
+            )
+        return provider
     return NullTransactionalEmailService()
