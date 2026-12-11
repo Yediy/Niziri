@@ -13,7 +13,8 @@
       "distribution": "internal",
       "environment": "preview",
       "android": {
-        "buildType": "apk"
+        "buildType": "apk",
+        "image": "latest"
       },
       "env": {
         "EXPO_PUBLIC_PRIVACY_POLICY_URL": "https://niziri.com/privacy",
