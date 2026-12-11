@@ -21,7 +21,8 @@
         "EXPO_PUBLIC_SUPPORT_URL": "https://niziri.com/contact",
         "EXPO_PUBLIC_ACCOUNT_DELETION_URL": "https://niziri.com/account-deletion",
         "EXPO_PUBLIC_REVENUECAT_ENABLED": "false",
-        "EXPO_PUBLIC_PHOTO_ANALYSIS_ENABLED": "false"
+        "EXPO_PUBLIC_PHOTO_ANALYSIS_ENABLED": "false",
+        "EXPO_PUBLIC_API_BASE_URL": "https://beta-api-staging.up.railway.app"
       }
     },
     "production": {
