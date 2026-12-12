@@ -167,7 +167,7 @@ export default function CaptureScreen() {
     // capture is pending, this button is also disabled in the JSX
     // below, but the handler guards independently too.
     if (capturePending) return;
-    router.replace("/(app)");
+    router.replace("/(app)/home");
   }, [capturePending, router]);
 
   const handleCancelAfterCapture = useCallback(async () => {
@@ -178,7 +178,7 @@ export default function CaptureScreen() {
     }
     dispatchCapture({ type: "DISCARDED" });
     submission.reset();
-    router.replace("/(app)");
+    router.replace("/(app)/home");
   }, [capture, router, submission]);
 
   const handleSubmit = useCallback(() => {

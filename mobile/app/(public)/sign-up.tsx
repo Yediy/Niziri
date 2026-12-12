@@ -20,9 +20,9 @@ export default function SignUp() {
 
   const passwordTooShort = password.length > 0 && password.length < MIN_PASSWORD_LENGTH;
 
-  async function handleSubmit() {
+  function handleSubmit() {
     if (passwordTooShort) return;
-    signUp.mutate({ email, password }, { onSuccess: () => router.replace("/") });
+    signUp.mutate({ email, password });
   }
 
   const errorMessage =

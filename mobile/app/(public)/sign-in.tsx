@@ -16,13 +16,8 @@ export default function SignIn() {
   const [password, setPassword] = useState("");
   const signIn = useSignInMutation();
 
-  async function handleSubmit() {
-    signIn.mutate(
-      { email, password },
-      {
-        onSuccess: () => router.replace("/"),
-      },
-    );
+  function handleSubmit() {
+    signIn.mutate({ email, password });
   }
 
   // /login's 401 always means "wrong email or password" -- unlike

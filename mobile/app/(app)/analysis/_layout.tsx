@@ -29,7 +29,7 @@ export default function AnalysisLayout() {
         <Text style={[theme.typography.body, { color: theme.colors.muted }]}>
           This build does not take or upload face photos.
         </Text>
-        <Button label="Back to home" onPress={() => router.replace("/(app)")} />
+        <Button label="Back to home" onPress={() => router.replace("/(app)/home")} />
       </Screen>
     );
   }
