@@ -41,6 +41,15 @@
       "env": {
         "NIZIRI_ANDROID_ACCOUNT_ONLY_BUILD": "1"
       }
+    },
+    "testflight": {
+      "extends": "preview",
+      "distribution": "store",
+      "environment": "preview",
+      "autoIncrement": true,
+      "env": {
+        "NIZIRI_IOS_ACCOUNT_ONLY_BUILD": "1"
+      }
     }
   }
 }

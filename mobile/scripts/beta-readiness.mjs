@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 const PROFILES = {
   preview: { distribution: "internal", buildType: "apk" },
   "play-closed": { distribution: "store", buildType: "app-bundle" },
+  testflight: { distribution: "store" },
 };
 const PUBLIC_PAGES = {
   EXPO_PUBLIC_PRIVACY_POLICY_URL: "/privacy",
@@ -19,10 +20,14 @@ const PRIVATE_OR_LOCAL = /^(?:localhost$|127\.|0\.|10\.|192\.168\.|172\.(?:1[6-9
 
 export function validateBeta({ appConfig, easConfig, env, profile = "preview", platform = "android" }) {
   const errors = [];
-  if (!Object.hasOwn(PROFILES, profile)) return ["Use preview or play-closed for beta checks."];
+  if (!Object.hasOwn(PROFILES, profile)) return ["Use preview, play-closed, or testflight for beta checks."];
   if (!["android", "ios"].includes(platform)) return ["Use android or ios for platform."];
   if (profile === "play-closed" && platform !== "android") {
     return ["The play-closed profile is for Android. Use preview for iOS internal testing."];
+  }
+
+  if (profile === "testflight" && platform !== "ios") {
+    return ["The testflight profile is for iOS only."];
   }
 
   const expo = appConfig.expo ?? appConfig;
@@ -42,9 +47,11 @@ export function validateBeta({ appConfig, easConfig, env, profile = "preview", p
   const selected = easConfig.build?.[profile];
   const expected = PROFILES[profile];
   if (selected?.environment !== "preview" || selected?.distribution !== expected.distribution ||
-      selected?.android?.buildType !== expected.buildType ||
-      (profile === "play-closed" && selected?.extends !== "preview")) {
-    errors.push(`${profile} must use the preview environment and output a ${expected.buildType}.`);
+      (expected.buildType && selected?.android?.buildType !== expected.buildType) ||
+      (profile !== "preview" && selected?.extends !== "preview")) {
+    errors.push(expected.buildType
+      ? `${profile} must use the preview environment and output a ${expected.buildType}.`
+      : "testflight must inherit preview settings and use Apple store distribution.");
   }
 
   const configured = profile === "preview" ? base?.env : { ...base?.env, ...selected?.env };
@@ -56,6 +63,17 @@ export function validateBeta({ appConfig, easConfig, env, profile = "preview", p
     if (configured?.EXPO_PUBLIC_API_BASE_URL !== "https://beta-api-staging.up.railway.app" ||
         env.EXPO_PUBLIC_API_BASE_URL !== "https://beta-api-staging.up.railway.app") {
       errors.push("The closed-test bundle must point to the approved Niziri staging API.");
+    }
+  }
+
+  if (profile === "testflight") {
+    if (configured?.NIZIRI_IOS_ACCOUNT_ONLY_BUILD !== "1" ||
+        (env.EAS_BUILD_PROFILE === "testflight" && env.NIZIRI_IOS_ACCOUNT_ONLY_BUILD !== "1")) {
+      errors.push("The TestFlight build must disable camera and microphone permission prompts.");
+    }
+    if (configured?.EXPO_PUBLIC_API_BASE_URL !== "https://beta-api-staging.up.railway.app" ||
+        env.EXPO_PUBLIC_API_BASE_URL !== "https://beta-api-staging.up.railway.app") {
+      errors.push("The TestFlight build must point to the approved Niziri staging API.");
     }
   }
 
@@ -92,7 +110,7 @@ function runCli() {
   const hook = args.includes("--eas-hook");
   const profile = hook ? process.env.EAS_BUILD_PROFILE : readArg("profile") ?? "preview";
   if (hook && !Object.hasOwn(PROFILES, profile)) return;
-  const platform = hook ? process.env.EAS_BUILD_PLATFORM : readArg("platform") ?? "android";
+  const platform = hook ? process.env.EAS_BUILD_PLATFORM : readArg("platform") ?? (profile === "testflight" ? "ios" : "android");
   const read = (name) => JSON.parse(fs.readFileSync(new URL(`../${name}`, import.meta.url), "utf8"));
   const errors = validateBeta({ appConfig: read("app.json"), easConfig: read("eas.json"), env: process.env, profile, platform });
   if (errors.length) {

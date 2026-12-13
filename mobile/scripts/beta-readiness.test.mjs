@@ -79,3 +79,45 @@ test("Play profile rejects production API and missing native guard", () => {
     profile: "play-closed", env: { ...env, EAS_BUILD_PROFILE: "play-closed" },
   }).join("\n"), /strip camera/);
 });
+
+test("TestFlight is iOS-only, uses store distribution, and requires the registered bundle identity", () => {
+  assert.deepEqual(check({ profile: "testflight", platform: "ios" }), []);
+  assert.match(check({ profile: "testflight", platform: "android" })[0], /iOS only/);
+  const noIosId = structuredClone(appConfig);
+  delete noIosId.expo.ios.bundleIdentifier;
+  assert.match(check({ profile: "testflight", platform: "ios", appConfig: noIosId }).join("\n"), /registered Apple bundle ID/);
+  const wrongConfig = structuredClone(easConfig);
+  wrongConfig.build.testflight.distribution = "internal";
+  assert.match(check({ profile: "testflight", platform: "ios", easConfig: wrongConfig }).join("\n"), /store distribution/);
+});
+
+test("TestFlight fails closed on wrong API, accidental feature enable, or missing permission guard", () => {
+  const errors = check({ profile: "testflight", platform: "ios", env: {
+    EAS_BUILD_PROFILE: "testflight",
+    EXPO_PUBLIC_API_BASE_URL: "https://api.niziri.com",
+    EXPO_PUBLIC_REVENUECAT_ENABLED: "true",
+    EXPO_PUBLIC_PHOTO_ANALYSIS_ENABLED: "true",
+  }}).join("\n");
+  assert.match(errors, /camera and microphone/);
+  assert.match(errors, /approved Niziri staging API/);
+  assert.match(errors, /Paid features/);
+  assert.match(errors, /Face-photo/);
+});
+
+test("TestFlight suppresses iOS permission prompts without changing original or Android config", () => {
+  const prior = process.env.NIZIRI_IOS_ACCOUNT_ONLY_BUILD;
+  const config = { ...appConfig.expo, plugins: ["expo-router", ["expo-camera", { cameraPermission: "Original", recordAudioAndroid: false }]] };
+  try {
+    process.env.NIZIRI_IOS_ACCOUNT_ONLY_BUILD = "1";
+    const result = applyExpoConfig({ config });
+    assert.equal(result.ios.bundleIdentifier, config.ios.bundleIdentifier);
+    assert.equal(result.android, config.android);
+    assert.deepEqual(result.plugins[1], ["expo-camera", {
+      cameraPermission: false, microphonePermission: false, barcodeScannerEnabled: false, recordAudioAndroid: false,
+    }]);
+    assert.equal(config.plugins[1][1].cameraPermission, "Original");
+  } finally {
+    if (prior === undefined) delete process.env.NIZIRI_IOS_ACCOUNT_ONLY_BUILD;
+    else process.env.NIZIRI_IOS_ACCOUNT_ONLY_BUILD = prior;
+  }
+});
