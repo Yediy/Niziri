@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import applyExpoConfig from "../app.config.js";
 import { validateBeta } from "./beta-readiness.mjs";
 
 const easConfig = JSON.parse(fs.readFileSync(new URL("../eas.json", import.meta.url), "utf8"));
@@ -9,7 +10,7 @@ const appConfig = { expo: {
   android: { package: "com.acme.skincare" },
   ios: { bundleIdentifier: "com.acme.skincare" },
 } };
-const env = { EXPO_PUBLIC_API_BASE_URL: "https://beta.acme.test" };
+const env = { EXPO_PUBLIC_API_BASE_URL: "https://beta-api-staging.up.railway.app" };
 const check = (overrides = {}) => validateBeta({ appConfig, easConfig, env, ...overrides });
 
 test("Android preview APK and Google Play closed-test bundle pass without billing keys", () => {
@@ -48,4 +49,33 @@ test("rejects a wrong artifact type and a broken store link", () => {
   const failed = check({ easConfig: eas }).join("\n");
   assert.match(failed, /output a apk/);
   assert.match(failed, /SUPPORT_URL/);
+});
+
+
+test("Play profile blocks private beta permissions without changing other builds", () => {
+  const old = process.env.NIZIRI_ANDROID_ACCOUNT_ONLY_BUILD;
+  try {
+    delete process.env.NIZIRI_ANDROID_ACCOUNT_ONLY_BUILD;
+    const config = appConfig.expo;
+    assert.equal(applyExpoConfig({ config }), config);
+    process.env.NIZIRI_ANDROID_ACCOUNT_ONLY_BUILD = "1";
+    const result = applyExpoConfig({ config });
+    assert.equal(result.android.package, config.android.package);
+    assert.deepEqual(result.android.blockedPermissions, [
+      "android.permission.CAMERA", "android.permission.RECORD_AUDIO", "com.android.vending.BILLING",
+    ]);
+    assert.equal(config.android.blockedPermissions, undefined);
+  } finally {
+    if (old === undefined) delete process.env.NIZIRI_ANDROID_ACCOUNT_ONLY_BUILD;
+    else process.env.NIZIRI_ANDROID_ACCOUNT_ONLY_BUILD = old;
+  }
+});
+
+test("Play profile rejects production API and missing native guard", () => {
+  assert.match(check({
+    profile: "play-closed", env: { EXPO_PUBLIC_API_BASE_URL: "https://api.niziri.com" },
+  }).join("\n"), /approved Niziri staging API/);
+  assert.match(check({
+    profile: "play-closed", env: { ...env, EAS_BUILD_PROFILE: "play-closed" },
+  }).join("\n"), /strip camera/);
 });

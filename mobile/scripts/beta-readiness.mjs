@@ -48,6 +48,17 @@ export function validateBeta({ appConfig, easConfig, env, profile = "preview", p
   }
 
   const configured = profile === "preview" ? base?.env : { ...base?.env, ...selected?.env };
+  if (profile === "play-closed") {
+    if (configured?.NIZIRI_ANDROID_ACCOUNT_ONLY_BUILD !== "1" ||
+        (env.EAS_BUILD_PROFILE === "play-closed" && env.NIZIRI_ANDROID_ACCOUNT_ONLY_BUILD !== "1")) {
+      errors.push("The closed-test bundle must strip camera, microphone, and billing permissions.");
+    }
+    if (configured?.EXPO_PUBLIC_API_BASE_URL !== "https://beta-api-staging.up.railway.app" ||
+        env.EXPO_PUBLIC_API_BASE_URL !== "https://beta-api-staging.up.railway.app") {
+      errors.push("The closed-test bundle must point to the approved Niziri staging API.");
+    }
+  }
+
   if (configured?.EXPO_PUBLIC_REVENUECAT_ENABLED !== "false" ||
       (env.EXPO_PUBLIC_REVENUECAT_ENABLED !== undefined && env.EXPO_PUBLIC_REVENUECAT_ENABLED !== "false")) {
     errors.push("Paid features must stay disabled in these beta profiles.");
