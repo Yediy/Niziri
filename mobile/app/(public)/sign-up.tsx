@@ -30,7 +30,9 @@ export default function SignUp() {
       ? signUp.error.status === 409
         ? "An account with this email already exists."
         : signUp.error.message
-      : undefined;
+      : signUp.isError
+        ? "Account setup didn’t finish. If you already created the account, try signing in."
+        : undefined;
 
   return (
     <Screen>

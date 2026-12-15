@@ -29,7 +29,9 @@ export default function SignIn() {
       ? signIn.error.status === 401
         ? "Incorrect email or password."
         : signIn.error.message
-      : undefined;
+      : signIn.isError
+        ? "Sign-in didn’t finish. Please try again."
+        : undefined;
 
   return (
     <Screen>
