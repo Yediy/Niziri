@@ -78,7 +78,7 @@ it("continues through both reported screens and reopens at home after saving", a
   await screen.findByText("Anything we should avoid?");
   await fireEvent.press(screen.getByRole("button", { name: "Finish" }));
   await screen.findByText("Welcome back");
-  expect(first.app.getPathname()).toBe("/home");
+  expect(firstRender.getPathname()).toBe("/home");
   expect(mockProfileSaved).toMatchObject({ experience_level: "intermediate" });
   await firstRender.unmount();
   first.client.clear();
@@ -86,7 +86,7 @@ it("continues through both reported screens and reopens at home after saving", a
   const reopened = boot();
   const reopenedRender = await reopened.app;
   await screen.findByText("Welcome back");
-  await waitFor(() => expect(reopened.app.getPathname()).toBe("/home"));
+  await waitFor(() => expect(reopenedRender.getPathname()).toBe("/home"));
   expect(screen.queryByText("Your skin, briefly")).toBeNull();
   await reopenedRender.unmount();
   reopened.client.clear();
