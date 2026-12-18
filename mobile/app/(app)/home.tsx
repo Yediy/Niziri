@@ -4,6 +4,7 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { Button } from "@/components/button";
 import { Screen } from "@/components/screen";
+import { PHOTO_ANALYSIS_ENABLED } from "@/constants/config";
 import { useConsentQuery } from "@/query/use-consent";
 import { useProfileQuery } from "@/profile/queries";
 import { useTheme } from "@/theme/theme-provider";
@@ -36,12 +37,20 @@ export default function AppHome() {
 
       <Card>
         <Text style={[theme.typography.subtitle, { color: theme.colors.foreground }]}>Skin analysis</Text>
-        <Text style={[theme.typography.body, { color: theme.colors.muted }]}>
-          Take a photo to get an image-derived estimate of your skin&apos;s appearance, your top priorities,
-          measurements, and a suggested AM/PM routine -- with a compatible product match for each step when one is
-          available.
-        </Text>
-        <Button label="Start skin analysis" onPress={() => router.push("/(app)/analysis")} />
+        {PHOTO_ANALYSIS_ENABLED ? (
+          <>
+            <Text style={[theme.typography.body, { color: theme.colors.muted }]}>
+              Take a photo to get an image-derived estimate of your skin&apos;s appearance, your top priorities,
+              measurements, and a suggested AM/PM routine -- with a compatible product match for each step when one is
+              available.
+            </Text>
+            <Button label="Start skin analysis" onPress={() => router.push("/(app)/analysis")} />
+          </>
+        ) : (
+          <Text style={[theme.typography.body, { color: theme.colors.muted }]}>
+            Face-photo scans aren&apos;t available in this beta. You can still test your profile and account settings.
+          </Text>
+        )}
       </Card>
 
       <Button label="History" variant="secondary" onPress={() => router.push("/(app)/history")} />

@@ -1,3 +1,4 @@
+import { PHOTO_ANALYSIS_ENABLED } from "@/constants/config";
 import { authorizedRequest } from "@/auth/auth-client-singleton";
 import type { AnalysisHistoryResponse, AnalysisStatusResponse, AnalysisSubmitResponse } from "@/types/domain";
 
@@ -19,6 +20,9 @@ export type SubmitAnalysisInput = {
  * a 401 here is transparently retried once by the single-flight
  * refresh coordinator before this promise ever rejects with one. */
 export function submitAnalysis(input: SubmitAnalysisInput): Promise<AnalysisSubmitResponse> {
+  if (!PHOTO_ANALYSIS_ENABLED) {
+    return Promise.reject(new Error("Face-photo scans are not available in this beta."));
+  }
   return authorizedRequest<AnalysisSubmitResponse>("/api/v2/analyses", { method: "POST", body: input });
 }
 

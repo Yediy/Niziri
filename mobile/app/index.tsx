@@ -33,6 +33,6 @@ export default function Index() {
     case "onboarding-profile":
       return <Redirect href="/(onboarding)/profile" />;
     case "app":
-      return <Redirect href="/(app)" />;
+      return <Redirect href="/(app)/home" />;
   }
 }
