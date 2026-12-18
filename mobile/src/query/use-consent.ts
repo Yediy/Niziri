@@ -17,8 +17,15 @@ export function useGrantConsentMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: ConsentGrantInput) => grantConsent(input),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.consent });
+    onSuccess: async () => {
+      // The next route is chosen from the server's saved state. Refresh even if
+      // the bootstrap query has no mounted observer on this wizard screen.
+      await queryClient.cancelQueries({ queryKey: queryKeys.consent, exact: true });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.consent,
+        exact: true,
+        refetchType: "all",
+      });
     },
   });
 }

@@ -20,9 +20,9 @@ export default function SignUp() {
 
   const passwordTooShort = password.length > 0 && password.length < MIN_PASSWORD_LENGTH;
 
-  async function handleSubmit() {
+  function handleSubmit() {
     if (passwordTooShort) return;
-    signUp.mutate({ email, password }, { onSuccess: () => router.replace("/") });
+    signUp.mutate({ email, password });
   }
 
   const errorMessage =
@@ -30,7 +30,9 @@ export default function SignUp() {
       ? signUp.error.status === 409
         ? "An account with this email already exists."
         : signUp.error.message
-      : undefined;
+      : signUp.isError
+        ? "Account setup didn’t finish. If you already created the account, try signing in."
+        : undefined;
 
   return (
     <Screen>

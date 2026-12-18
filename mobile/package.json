@@ -52,7 +52,9 @@
     "lint": "eslint .",
     "test": "jest",
     "test:watch": "jest --watch",
-    "test:release": "node --test scripts/release-readiness.test.mjs",
+    "test:release": "node --test scripts/release-readiness.test.mjs scripts/beta-readiness.test.mjs",
+    "beta:check": "node scripts/beta-readiness.mjs",
+    "eas-build-post-install": "node scripts/beta-readiness.mjs --eas-hook",
     "release:check": "node scripts/release-readiness.mjs"
   },
   "jest": {
@@ -61,14 +63,14 @@
       "<rootDir>/tests/setup/jest.setup.ts"
     ],
     "transformIgnorePatterns": [
-      "node_modules/(?!((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@unimodules/.*|unimodules|sentry-expo|native-base|react-native-svg|expo-router|expo-linking|expo-constants|expo-secure-store|expo-modules-core|expo-status-bar|expo-splash-screen|expo-dev-client|react-native-purchases|react-native-purchases-ui|@revenuecat/.*))"
+      "node_modules/(?!((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@unimodules/.*|unimodules|sentry-expo|native-base|react-native-svg|expo-router|standard-navigation|expo-linking|expo-constants|expo-secure-store|expo-modules-core|expo-status-bar|expo-splash-screen|expo-dev-client|react-native-purchases|react-native-purchases-ui|@revenuecat/.*))"
     ],
     "collectCoverageFrom": [
       "src/**/*.{ts,tsx}"
     ],
     "testPathIgnorePatterns": [
       "/node_modules/",
-      "<rootDir>/scripts/release-readiness\\.test\\.mjs$"
+      "<rootDir>/scripts/(?:release|beta)-readiness\\.test\\.mjs$"
     ]
   },
   "private": true
