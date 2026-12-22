@@ -107,10 +107,12 @@ async def block_beta_face_uploads(request: Request, call_next):
 
     # Gate both submission routes before body parsing. The async image
     # storage flag alone does not disable the older synchronous route.
+    # The opt-in account policy mode also blocks both independently of
+    # account_only_beta, as defense in depth against configuration drift.
     if (
-        settings.account_only_beta
+        (settings.account_only_beta or settings.require_current_account_policy)
         and request.method == "POST"
-        and request.url.path.rstrip("/") in {"/analyze", "/api/v2/analyses"}
+        and path in {"/analyze", "/api/v2/analyses"}
     ):
         return JSONResponse(
             status_code=503, content={"detail": "Face scans are unavailable in this beta."}
@@ -327,7 +329,8 @@ async def signup(request: SignupRequest, _rl: None = Depends(rate_limit_by_ip(AU
     WITH CHECK already passed -- a server-generated id could never be
     known in advance to pre-satisfy it.
     """
-    if settings.private_photo_beta:
+    enforce_account_policy = settings.private_photo_beta or settings.require_current_account_policy
+    if enforce_account_policy:
         if not request.age_18_or_older:
             raise HTTPException(status_code=422, detail="Confirm that you are 18 or older.")
         if (request.accepted_terms_version, request.acknowledged_privacy_version) != ("2.0", "2.0"):
@@ -340,7 +343,7 @@ async def signup(request: SignupRequest, _rl: None = Depends(rate_limit_by_ip(AU
         async with pool.acquire() as conn:
             async with conn.transaction():
                 await conn.execute("SELECT set_config('app.current_user_id', $1, true)", str(new_id))
-                if settings.private_photo_beta:
+                if enforce_account_policy:
                     row = await conn.fetchrow(
                         """
                         INSERT INTO users (id, email, password_hash, accepted_terms_version,

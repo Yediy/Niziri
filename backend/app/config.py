@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     # Account-only clients are not a security boundary. In beta, the
     # server must refuse face-image submissions even from older apps.
     account_only_beta: bool = False
+    # Independently enable current Terms/Privacy and adult attestation
+    # for account-only release candidates. Do not enable photo processing
+    # or billing just to enforce signup policy. Legacy beta clients retain
+    # their existing signup contract until the operator opts into this.
+    require_current_account_policy: bool = False
 
     private_photo_beta: bool = False
     private_photo_erasure_intake_enabled: bool = False
@@ -85,6 +90,20 @@ class Settings(BaseSettings):
         value = token.get_secret_value() if token else ""
         if len(value) < 32 or not value.isascii() or any(c.isspace() for c in value):
             raise ValueError("Private photo beta requires a valid server-side gateway token")
+        return self
+
+    @model_validator(mode="after")
+    def validate_current_account_policy(self):
+        if self.require_current_account_policy and (
+            self.private_photo_beta
+            or not self.account_only_beta
+            or self.async_image_storage_enabled
+            or self.revenuecat_billing_enabled
+        ):
+            raise ValueError(
+                "Current account policy requires non-private account-only mode "
+                "with image storage and billing disabled"
+            )
         return self
 
     jwt_secret: str
