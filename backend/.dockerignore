@@ -25,4 +25,3 @@ db_check_output.txt
 .vscode
 Dockerfile
 .dockerignore
-tests
