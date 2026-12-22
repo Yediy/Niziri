@@ -195,7 +195,7 @@ class BetaResetEmailService(TransactionalEmailService):
         )
 
 
-def build_transactional_email_service() -> TransactionalEmailService:
+def build_transactional_email_service(settings=None) -> TransactionalEmailService:
     """Composition-root factory (app/main.py), mirroring
     build_entitlement_service's own shape (app/domain/entitlement.py):
     every real caller asks for "the current TransactionalEmailService"
@@ -207,7 +207,8 @@ def build_transactional_email_service() -> TransactionalEmailService:
     PASSWORD_RESET_URL_BASE configured -- this function does not
     re-validate any of that, it only decides which concrete class to
     construct."""
-    from app.config import settings
+    if settings is None:
+        from app.config import settings
 
     if settings.email_provider == "resend":
         provider = ResendTransactionalEmailService(
