@@ -30,6 +30,10 @@ async function renderAndSubmit(ui: React.ReactElement, button: string, confirmAd
   if (confirmAdult) {
     expect(screen.getByRole("button", { name: button })).toBeDisabled();
     await fireEvent.press(screen.getByRole("checkbox", { name: "I confirm that I am 18 or older" }));
+    expect(screen.getByRole("button", { name: button })).toBeDisabled();
+    await fireEvent.press(screen.getByRole("checkbox", { name: "I agree to the Terms of Service" }));
+    expect(screen.getByRole("button", { name: button })).toBeDisabled();
+    await fireEvent.press(screen.getByRole("checkbox", { name: "I acknowledge the Privacy Policy" }));
   }
   await fireEvent.press(screen.getByRole("button", { name: button }));
 }

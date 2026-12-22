@@ -41,7 +41,7 @@ export default function Settings() {
   function confirmWithdrawConsent() {
     Alert.alert(
       "Withdraw consent",
-      "Facial analysis will be unavailable until you consent again.",
+      "This stops future face-photo processing until you consent again. It is not a deletion request. Use the account or photo deletion link to request deletion.",
       [
         { text: "Cancel", style: "cancel" },
         { text: "Withdraw", style: "destructive", onPress: () => withdrawConsent.mutate() },

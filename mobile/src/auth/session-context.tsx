@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 
+import type { SignupAcknowledgments } from "@/api/types";
 import { deleteAccount as deleteAccountApi, login, logout as logoutApi, signup } from "@/api/auth-api";
 import { logger } from "@/utils/logger";
 
@@ -10,7 +11,7 @@ import { restoreSession, type SessionState } from "./restore-session";
 type SessionContextValue = {
   state: SessionState;
   signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string, age18OrOlder?: true) => Promise<void>;
+  signUp: (email: string, password: string, acknowledgments?: SignupAcknowledgments) => Promise<void>;
   signOut: () => Promise<void>;
   deleteAccount: () => Promise<void>;
 };
@@ -54,8 +55,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         await tokenStorage.setTokenPair(tokens);
         setState({ status: "AUTHENTICATED" });
       },
-      async signUp(email, password, age18OrOlder) {
-        await signup({ email, password, ...(age18OrOlder ? { age_18_or_older: true } : {}) });
+      async signUp(email, password, acknowledgments) {
+        await signup({ email, password, ...acknowledgments });
         const tokens = await login({ email, password });
         await tokenStorage.setTokenPair(tokens);
         setState({ status: "AUTHENTICATED" });
