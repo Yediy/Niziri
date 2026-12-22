@@ -41,6 +41,7 @@ async def run_cleanup_sweep(
     image_store: EphemeralAnalysisImageStore,
     *,
     batch_limit: int = 100,
+    private_photo_dsn: str | None = None,
 ) -> CleanupSweepResult:
     """One sweep: finds overdue images (across every user --
     find_overdue_ephemeral_images() is a SECURITY DEFINER function
@@ -57,7 +58,7 @@ async def run_cleanup_sweep(
     result = CleanupSweepResult()
     overdue = await analysis_repository.find_overdue_ephemeral_images(pool, batch_limit=batch_limit)
 
-    for row in overdue:
+    async def clean(row):
         result.attempted += 1
         confirmed = await image_store.delete_if_confirmed(row["image_object_key"])
         if confirmed:
@@ -72,7 +73,38 @@ async def run_cleanup_sweep(
                 row["id"],
             )
 
+    from app.db.private_photo_gate import PhotoOperationBusy, private_photo_operation
+
+    for row in overdue:
+        if private_photo_dsn is None:
+            await clean(row)
+        else:
+            try:
+                async with private_photo_operation(private_photo_dsn, row["user_id"]):
+                    await clean(row)
+            except PhotoOperationBusy:
+                # Another operation still owns the account, so neither
+                # storage nor its reference may be touched this sweep.
+                continue
+
     return result
+
+
+async def finalize_ready_photo_erasures(dsn: str) -> int:
+    """Only called in isolated staging with a dedicated worker credential."""
+    conn = await asyncpg.connect(dsn, timeout=5, command_timeout=15)
+    finalized = 0
+    try:
+        for row in await conn.fetch("SELECT user_id FROM public.ready_photo_erasures()"):
+            try:
+                finalized += bool(await conn.fetchval(
+                    "SELECT public.finalize_photo_erasure($1)", row["user_id"],
+                ))
+            except (asyncpg.ForeignKeyViolationError, asyncpg.SerializationError):
+                logger.warning("photo erasure could not finalize; durable intent retained for retry")
+    finally:
+        await conn.close(timeout=5)
+    return finalized
 
 
 async def _main() -> None:
@@ -93,11 +125,17 @@ async def _main() -> None:
             endpoint_url=settings.r2_endpoint,
         )
         image_store = EphemeralAnalysisImageStore(object_storage)
-        result = await run_cleanup_sweep(pool, image_store)
+        result = await run_cleanup_sweep(
+            pool, image_store,
+            private_photo_dsn=settings.database_url if settings.private_photo_beta else None,
+        )
         logger.info(
             "image_cleanup: sweep complete -- attempted=%d deleted=%d failed=%d",
             result.attempted, result.deleted, result.failed,
         )
+        if settings.photo_erasure_database_url:
+            final_count = await finalize_ready_photo_erasures(settings.photo_erasure_database_url)
+            logger.info("image_cleanup: private photo accounts finalized=%d", final_count)
     finally:
         await pool.close()
 

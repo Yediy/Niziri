@@ -2,11 +2,12 @@
 
 The account-only staging erasure function must not be reused for photo accounts:
 it cannot confirm R2 deletion and does not account for in-flight analysis jobs.
-The private-photo profile continues to reject the legacy DELETE /me and does not
-claim that a deletion request was accepted or finished. Do not enable a UI
-success state from this branch. The private test environment is synthetic-only.
+The private-photo profile continues to reject the legacy DELETE /me. The
+separate receipt-based route and dedicated-role finalizer below are disabled
+by default pending private provider and backup-restore verification. The
+private test environment is synthetic-only.
 
-This branch closes one prerequisite: each accepted photo's generated R2 object
+The first prerequisite is durable upload tracking: each accepted photo's generated R2 object
 key and expiry commit on the owning request before R2 receives bytes. If the
 reference write fails, nothing is uploaded. If the PUT times out, its response
 is lost, or the process dies, a committed pointer remains for the scheduled
@@ -54,3 +55,47 @@ object lifecycle, or prove that the scheduler met the one-hour target.
    support process; do not claim any manual or automatic outcome until the
    scoped obligations have been verified. A completed live-system deletion
    is distinct from backup aging under the separate retention policy.
+
+## Implemented isolated candidate (not a release)
+
+- The legacy DELETE /me is still blocked for photo accounts. The private
+  POST /me/erasure route is a different operation and defaults off
+  (`PRIVATE_PHOTO_ERASURE_INTAKE_ENABLED=false`). When explicitly enabled in
+  protected staging, it requires a signed-in account and the password again;
+  it accepts an optional locally generated 32-byte base64url receipt. The 202
+  receipt means **pending**; uploads and auth for that account do not stay open.
+  GET /me/erasure reads `X-Niziri-Erasure-Receipt` via the private gateway,
+  without needing the revoked account session. Do not store or log the receipt
+  in a URL, analytics event, or persistent browser storage.
+- Configure the private workers with `PRIVATE_PHOTO_BETA=true`. The API
+  upload, CV execution and expiry sweep share a bounded dedicated connection
+  advisory fence for each account. Private CV checks active current consent
+  before opening the image, and result commit checks the account row lock.
+  Queue/CV already in progress is not described as cancelled; finalization
+  waits for the fence. The raw pointer is committed before PUT. A lease-holder
+  process loss is protected by the pre-committed pointer, bounded SDK attempts,
+  a one-hour minimum quarantine, and the separate 24-hour bucket lifecycle
+  backup. Test interrupted worker/process and Railway scheduling separately.
+- Cleanup runs first; no object key is cleared before successful deletion or
+  storage confirmation of absence. The finalizer then waits for zero remaining
+  tracked keys, one-hour minimum age of intake, and an unlocked account. It
+  removes same-account records/queue work transactionally. Failures leave the
+  intent pending. Its separate credential is `PHOTO_ERASURE_DATABASE_URL`,
+  with a login granted only the migration-created NOLOGIN
+  `skincare_photo_eraser` role in the private DB. Do not reuse an owner or app
+  DSN. The app role is denied finalization. A disabled-but-unmapped, unrelated
+  or unknown billing/FK relation cannot be silently erased or claim success.
+- The synthetic 15-minute wrapper deliberately does not enable intake or
+  provision the finalizer role. Its runtime is too short for the one-hour
+  safety quarantine. A persistent isolated synthetic environment with
+  dedicated scheduling and R2 credentials is necessary for a timed provider
+  smoke. Code and local integration tests are not evidence those services ran.
+- A complete receipt means scoped **live** database erasure and confirmed
+  removal of tracked primary R2 objects; it does not prove backups were deleted,
+  expired or restored safely. Keep any backup on a recovery-only path for at
+  most 30 days. Before a restored snapshot can ever serve clients, replay
+  erasure requests from a separately stored restricted audit source or
+  independent non-PII tombstone ledger, and verify that public access stays
+  disabled through replay. That independent ledger/restore exercise is not
+  implemented by this branch; treat it as a release blocker rather than
+  claiming a restored copy is privacy-safe.

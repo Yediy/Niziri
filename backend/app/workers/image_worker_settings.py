@@ -16,6 +16,8 @@ class ImageWorkerSettings(BaseSettings):
     r2_secret_access_key: str = Field(repr=False)
     r2_bucket: str
     r2_endpoint: str | None = None
+    private_photo_beta: bool = False
+    photo_erasure_database_url: str | None = Field(default=None, repr=False)
     db_pool_min_size: int = Field(default=2, ge=1)
     db_pool_max_size: int = Field(default=10, ge=1)
     db_pool_connect_timeout_seconds: float = Field(default=10.0, gt=0, allow_inf_nan=False)
@@ -27,6 +29,16 @@ class ImageWorkerSettings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_worker_inputs(self):
+        if self.photo_erasure_database_url is not None:
+            if not self.private_photo_beta or self.environment != "staging" or self.r2_bucket != "niziri-analysis-staging-private":
+                raise ValueError("Photo erasure worker requires the private staging profile")
+            erase_db = urlsplit(self.photo_erasure_database_url)
+            image_db = urlsplit(self.database_url)
+            if (erase_db.scheme not in ("postgres", "postgresql")
+                or not erase_db.username or erase_db.username == image_db.username
+                or (erase_db.hostname, erase_db.port, erase_db.path)
+                   != (image_db.hostname, image_db.port, image_db.path)):
+                raise ValueError("Photo erasure requires a separate worker identity on the same staging DB")
         if self.db_pool_min_size > self.db_pool_max_size:
             raise ValueError("DB_POOL_MIN_SIZE cannot exceed DB_POOL_MAX_SIZE")
         database = urlsplit(self.database_url)

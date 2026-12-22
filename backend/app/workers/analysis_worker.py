@@ -34,6 +34,7 @@ from uuid import UUID
 from app.domain.analysis_execution_service import (
     AnalysisExecutionLeaseLostError,
     AnalysisExecutionService,
+    AnalysisProcessingNotAuthorizedError,
     AnalysisRequestInvalidStateError,
     AnalysisRequestNotFoundError,
     ImageRetrievalError,
@@ -76,6 +77,7 @@ _TERMINAL_ERROR_CODES = {
     ValueError: "INVALID_IMAGE",
     AnalysisRequestNotFoundError: "ANALYSIS_REQUEST_NOT_FOUND",
     AnalysisRequestInvalidStateError: "INVALID_REQUEST_STATE",
+    AnalysisProcessingNotAuthorizedError: "CONSENT_REQUIRED",
 }
 
 
@@ -304,6 +306,8 @@ async def _main() -> None:
             product_matching_service=ProductMatchingService(pool, safety_engine),
             safety_engine=safety_engine,
             image_store=EphemeralAnalysisImageStore(object_storage),
+            require_private_photo_consent=settings.private_photo_beta,
+            private_photo_dsn=settings.database_url if settings.private_photo_beta else None,
         )
         job_queue = PostgresJobQueue(pool)
         stop_event = asyncio.Event()

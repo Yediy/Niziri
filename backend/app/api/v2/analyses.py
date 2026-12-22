@@ -108,11 +108,22 @@ async def submit_analysis(
         # assigned to nobody's row.
         raise HTTPException(status_code=500, detail="Unable to resolve account placement.")
 
-    try:
-        result = await service.submit(
+    from app.db.private_photo_gate import PhotoOperationBusy, private_photo_operation
+
+    async def submit():
+        return await service.submit(
             user_uuid, request.request_id, request.image_base64,
             region=placement.home_region, cell_id=placement.cell_id,
         )
+
+    try:
+        if settings.private_photo_beta:
+            async with private_photo_operation(settings.database_url, user_uuid):
+                result = await submit()
+        else:
+            result = await submit()
+    except PhotoOperationBusy:
+        raise HTTPException(status_code=409, detail="Another photo operation is in progress. Please retry.")
     except AsyncImageStorageDisabledError:
         raise HTTPException(status_code=503, detail="Async analysis submission is not enabled.")
     except ConsentRequiredError as e:

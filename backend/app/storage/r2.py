@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 import boto3
 from botocore.client import Config as BotoConfig
-from botocore.exceptions import ClientError, EndpointConnectionError
+from botocore.exceptions import ClientError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
 
 from app.storage.base import (
     DownloadAuthorization,
@@ -49,7 +49,9 @@ class CloudflareR2ObjectStorage(ObjectStorage):
             aws_secret_access_key=secret_access_key,
             # R2 only supports SigV4, and region is a required-but-
             # meaningless field for an R2 endpoint.
-            config=BotoConfig(signature_version="s3v4", region_name="auto"),
+            config=BotoConfig(signature_version="s3v4", region_name="auto",
+                              connect_timeout=8, read_timeout=20,
+                              retries={"mode": "standard", "total_max_attempts": 2}),
         )
 
     async def put(self, key: str, data: bytes, *, content_type: str | None = None) -> None:
@@ -118,13 +120,24 @@ class CloudflareR2ObjectStorage(ObjectStorage):
         held internally by boto3 and never passed as call arguments,
         so they can't leak through this path either way."""
         try:
-            return await asyncio.to_thread(fn, *args, **kwargs)
+            call = asyncio.create_task(asyncio.to_thread(fn, *args, **kwargs))
+            try:
+                return await asyncio.shield(call)
+            except asyncio.CancelledError:
+                # Closing a private operation must not release its erasure
+                # fence while botocore still writes from a background thread.
+                try:
+                    await call
+                except Exception:
+                    pass
+                raise
+
         except ClientError as e:
             code = e.response.get("Error", {}).get("Code", "")
             if code in ("404", "NoSuchKey", "NotFound"):
                 raise ObjectNotFoundError(kwargs.get("Key", "")) from e
             logger.error("R2 request failed (code=%s)", code)
             raise ObjectStorageUnavailableError(code) from e
-        except EndpointConnectionError as e:
+        except (EndpointConnectionError, ConnectTimeoutError, ReadTimeoutError) as e:
             logger.error("R2 endpoint unreachable")
             raise ObjectStorageUnavailableError("endpoint unreachable") from e

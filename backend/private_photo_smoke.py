@@ -41,7 +41,7 @@ def main():
     gateway_token = os.environ.get("PRIVATE_PHOTO_GATEWAY_TOKEN", "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", gateway_token):
         raise SystemExit("Missing or invalid server-side gateway token")
-    workers.update(ENVIRONMENT="staging", DB_POOL_MIN_SIZE="1", DB_POOL_MAX_SIZE="2")
+    workers.update(ENVIRONMENT="staging", PRIVATE_PHOTO_BETA="true", DB_POOL_MIN_SIZE="1", DB_POOL_MAX_SIZE="2")
 
     stopping = False
 

@@ -77,6 +77,24 @@ async def withdraw_consent(pool: asyncpg.Pool, user_id: UUID, consent_type: str)
     return result.endswith(" 1")
 
 
+async def withdraw_all_active_grants(pool: asyncpg.Pool, user_id: UUID, consent_type: str) -> bool:
+    """Private consent cannot fall back to earlier duplicate grants."""
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT set_config('app.current_user_id', $1, true)", str(user_id))
+            withdrawn = await conn.fetchval(
+                """
+                WITH revoked AS (
+                    UPDATE consent_events SET withdrawn_at = now()
+                    WHERE user_id = $1 AND consent_type = $2 AND withdrawn_at IS NULL
+                    RETURNING 1
+                ) SELECT EXISTS (SELECT 1 FROM revoked)
+                """,
+                user_id, consent_type,
+            )
+    return bool(withdrawn)
+
+
 async def has_valid_consent(
     pool: asyncpg.Pool,
     user_id: UUID,
@@ -97,3 +115,21 @@ async def has_valid_consent(
                 user_id, consent_type, required_policy_version,
             )
     return row is not None
+
+
+async def can_start_private_photo_processing(pool: asyncpg.Pool, user_id: UUID) -> bool:
+    """Worker admission gate: no new start after durable disable or withdrawal."""
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT set_config('app.current_user_id', $1, true)", str(user_id))
+            return bool(await conn.fetchval(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM users u
+                    JOIN consent_events c ON c.user_id = u.id
+                    WHERE u.id = $1 AND u.is_active AND u.deleted_at IS NULL
+                      AND c.consent_type = $2 AND c.policy_version = $3 AND c.withdrawn_at IS NULL
+                )
+                """,
+                user_id, REQUIRED_CONSENT_TYPE, PRIVATE_PHOTO_POLICY_VERSION,
+            ))

@@ -209,6 +209,12 @@ async def record_ephemeral_image_reference(
     async with pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute("SELECT set_config('app.current_user_id', $1, true)", str(user_id))
+            active = await conn.fetchval(
+                "SELECT is_active AND deleted_at IS NULL FROM users WHERE id = $1 FOR SHARE",
+                user_id,
+            )
+            if not active:
+                raise RuntimeError("Account disabled; refusing image upload")
             written = await conn.fetchval(
                 """UPDATE analysis_requests SET image_object_key = $2, image_expires_at = $3
                    WHERE id = $1 AND user_id = $4 AND status = 'RECEIVED'
@@ -536,6 +542,7 @@ async def commit_analysis_result(
     product_recommendations: List[Dict[str, Any]],
     usage_reservation_id: UUID,
     processing_claim_token: Optional[UUID] = None,
+    require_active_account: bool = False,
 ) -> None:
     """Part VI, Phase 30's required atomic commit. See module docstring.
 
@@ -555,6 +562,13 @@ async def commit_analysis_result(
     async with pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute("SELECT set_config('app.current_user_id', $1, true)", str(user_id))
+            if require_active_account:
+                active = await conn.fetchval(
+                    "SELECT is_active AND deleted_at IS NULL FROM users WHERE id = $1 FOR SHARE",
+                    user_id,
+                )
+                if not active:
+                    raise AnalysisResultCommitFencedError(str(analysis_request_id))
 
             # Same asymmetric predicate as mark_failed(): a NULL column
             # (no token was ever installed for this request -- e.g. a

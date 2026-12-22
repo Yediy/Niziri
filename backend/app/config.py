@@ -59,11 +59,14 @@ class Settings(BaseSettings):
     account_only_beta: bool = False
 
     private_photo_beta: bool = False
+    private_photo_erasure_intake_enabled: bool = False
     private_photo_gateway_token: Optional[SecretStr] = None
 
     @model_validator(mode="after")
     def validate_private_photo_beta(self):
         if not self.private_photo_beta:
+            if self.private_photo_erasure_intake_enabled:
+                raise ValueError("Photo erasure intake cannot run outside the private QA profile")
             return self
         if (
             self.environment != "staging"
