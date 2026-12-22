@@ -1,13 +1,15 @@
 import base64
 import logging
+from hmac import compare_digest
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import List, Literal
 
 from asyncpg.exceptions import UniqueViolationError
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from redis.exceptions import RedisError
 
@@ -84,6 +86,37 @@ app = FastAPI(
     openapi_url="/openapi.json" if settings.enable_docs else None,
     lifespan=lifespan,
 )
+
+@app.middleware("http")
+async def block_beta_face_uploads(request: Request, call_next):
+    path = request.url.path.rstrip("/")
+    if settings.private_photo_beta:
+        # Only the trusted same-origin gateway may call this service.
+        # The gateway must strip client-supplied copies of this header.
+        if request.method != "GET" or path not in {"/health/live", "/health/ready"}:
+            token = settings.private_photo_gateway_token
+            provided = request.headers.get("X-Niziri-Private-Gateway", "")
+            if token is None or not compare_digest(
+                provided.encode(), token.get_secret_value().encode()
+            ):
+                return JSONResponse(status_code=404, content={"detail": "Not found"})
+        # Legacy synchronous analysis bypasses the private queue and R2 controls.
+        # Account-only relational deletion cannot erase pending R2 objects.
+        if (request.method, path) in {("POST", "/analyze"), ("DELETE", "/me")}:
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
+
+    # Gate both submission routes before body parsing. The async image
+    # storage flag alone does not disable the older synchronous route.
+    if (
+        settings.account_only_beta
+        and request.method == "POST"
+        and request.url.path.rstrip("/") in {"/analyze", "/api/v2/analyses"}
+    ):
+        return JSONResponse(
+            status_code=503, content={"detail": "Face scans are unavailable in this beta."}
+        )
+    return await call_next(request)
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -675,36 +708,61 @@ async def logout_all(user_id: str = Depends(rate_limit_by_user(GENERAL_POLICY)))
     return {"detail": "Logged out of all sessions"}
 
 
+def _account_only_beta_erasure_available() -> bool:
+    return (
+        settings.environment.lower() == "staging"
+        and settings.account_only_beta
+        and not settings.async_image_storage_enabled
+        and not settings.revenuecat_billing_enabled
+    )
+
+
+@app.get("/beta/account-deletion", include_in_schema=False)
+async def beta_account_deletion_page():
+    if not _account_only_beta_erasure_available():
+        raise HTTPException(status_code=404, detail="Not found")
+    from app.beta_account_deletion_page import deletion_page
+
+    return deletion_page()
+
+
 @app.delete("/me")
 async def delete_account(user_id: str = Depends(rate_limit_by_user(GENERAL_POLICY))):
-    """
-    Soft-deletes the authenticated user's own account. The primary
-    invalidation guarantee is the `is_active`/`deleted_at` check in
-    get_current_user, which reads Postgres directly on every request --
-    it does not depend on any Redis TTL. Refresh tokens are also
-    revoked and the Redis family/user markers are set as defense in
-    depth, but a stale/expired Redis key can never leave a deleted
-    account's existing access tokens usable, unlike the reverse.
+    """Erase one's own account in the isolated account-only beta.
 
-    Both tables' RLS policies key off the same app.current_user_id GUC,
-    so one set_config() at the top of one explicit transaction covers
-    both statements.
+    The photo/billing-capable build retains its existing behavior while
+    its separate cross-system retention and erasure flow is designed.
+    No uploader, billing workflow or existing data is migrated by this change.
     """
+    from asyncpg import ForeignKeyViolationError
     from app.db.connection import get_db_pool
+
     pool = get_db_pool()
     user_uuid = uuid.UUID(user_id)
+    erase_beta_account = _account_only_beta_erasure_available()
 
-    async with pool.acquire() as conn:
-        async with conn.transaction():
-            await conn.execute("SELECT set_config('app.current_user_id', $1, true)", user_id)
-            await conn.execute(
-                "UPDATE users SET is_active = false, deleted_at = now() WHERE id = $1",
-                user_uuid,
-            )
-            await conn.execute(
-                "UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
-                user_uuid,
-            )
+    try:
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                await conn.execute("SELECT set_config('app.current_user_id', $1, true)", user_id)
+                if erase_beta_account:
+                    erased = await conn.fetchval("SELECT public.erase_account_beta_self()")
+                    if not erased:
+                        raise HTTPException(status_code=401, detail="Account unavailable")
+                else:
+                    await conn.execute(
+                        "UPDATE users SET is_active = false, deleted_at = now() WHERE id = $1",
+                        user_uuid,
+                    )
+                    await conn.execute(
+                        "UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+                        user_uuid,
+                    )
+    except ForeignKeyViolationError:
+        raise HTTPException(
+            status_code=409,
+            detail="Account deletion could not be completed. Contact Niziri support.",
+        ) from None
 
     try:
         r = get_redis()

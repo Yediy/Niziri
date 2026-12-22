@@ -1,6 +1,6 @@
 from typing import List, Optional
 
-from pydantic import model_validator
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Values that must never appear in a production DATABASE_URL -- every
@@ -54,6 +54,35 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     environment: str = "development"
+    # Account-only clients are not a security boundary. In beta, the
+    # server must refuse face-image submissions even from older apps.
+    account_only_beta: bool = False
+
+    private_photo_beta: bool = False
+    private_photo_gateway_token: Optional[SecretStr] = None
+
+    @model_validator(mode="after")
+    def validate_private_photo_beta(self):
+        if not self.private_photo_beta:
+            return self
+        if (
+            self.environment != "staging"
+            or self.account_only_beta
+            or not self.async_image_storage_enabled
+            or self.revenuecat_billing_enabled
+            or self.enable_docs
+        ):
+            raise ValueError("Private photo beta requires an isolated staging photo profile with docs and billing disabled")
+        if (
+            self.r2_bucket != "niziri-analysis-staging-private"
+            or not all((self.r2_account_id, self.r2_access_key_id, self.r2_secret_access_key))
+        ):
+            raise ValueError("Private photo beta requires credentials for the isolated staging R2 bucket")
+        token = self.private_photo_gateway_token
+        value = token.get_secret_value() if token else ""
+        if len(value) < 32 or not value.isascii() or any(c.isspace() for c in value):
+            raise ValueError("Private photo beta requires a valid server-side gateway token")
+        return self
 
     jwt_secret: str
     redis_url: str
