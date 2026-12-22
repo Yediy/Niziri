@@ -2,7 +2,7 @@
 from urllib.parse import urlsplit
 
 import asyncpg
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,6 +18,9 @@ class ImageWorkerSettings(BaseSettings):
     r2_endpoint: str | None = None
     private_photo_beta: bool = False
     photo_erasure_database_url: str | None = Field(default=None, repr=False)
+    photo_erasure_journal_url: SecretStr | None = None
+    photo_erasure_journal_key: SecretStr | None = None
+    photo_erasure_journal_identity: str | None = None
     db_pool_min_size: int = Field(default=2, ge=1)
     db_pool_max_size: int = Field(default=10, ge=1)
     db_pool_connect_timeout_seconds: float = Field(default=10.0, gt=0, allow_inf_nan=False)
@@ -29,6 +32,12 @@ class ImageWorkerSettings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_worker_inputs(self):
+        from app.domain.photo_erasure_journal import validate_journal_settings
+        journal_ready = validate_journal_settings(self)
+        if self.photo_erasure_database_url and not journal_ready:
+            raise ValueError("Photo erasure finalization requires the independent restore journal")
+        if journal_ready and not self.private_photo_beta:
+            raise ValueError("Restore journal is only supported in the private photo candidate")
         if self.photo_erasure_database_url is not None:
             if not self.private_photo_beta or self.environment != "staging" or self.r2_bucket != "niziri-analysis-staging-private":
                 raise ValueError("Photo erasure worker requires the private staging profile")

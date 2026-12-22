@@ -62,7 +62,14 @@ async def lifespan(app: FastAPI):
     when RevenueCat billing is actually enabled -- an unconfigured
     deployment has no REVENUECAT_BILLING_DATABASE_URL to connect with,
     and doesn't need one."""
-    await init_db_pool()
+    pool = await init_db_pool()
+    if settings.photo_erasure_journal_url:
+        from app.domain.photo_erasure_journal import get_journal
+        try:
+            await get_journal(settings).assert_available(pool, strict=True)
+        except Exception:
+            await close_db_pool()
+            raise
     await init_redis()
     if settings.revenuecat_billing_enabled:
         from app.db.connection import init_billing_db_pool
@@ -105,6 +112,15 @@ async def block_beta_face_uploads(request: Request, call_next):
         if (request.method, path) in {("POST", "/analyze"), ("DELETE", "/me")}:
             return JSONResponse(status_code=404, content={"detail": "Not found"})
 
+    # Independent restore lock/unsafe-account check on every private request.
+    # A journal write whose app DB commit was lost conservatively stops traffic.
+    if settings.photo_erasure_journal_url and path != "/health/live":
+        from app.db.connection import get_db_pool
+        from app.domain.photo_erasure_journal import JournalUnavailable, get_journal
+        try:
+            await get_journal(settings).assert_available(get_db_pool())
+        except JournalUnavailable:
+            return JSONResponse(status_code=503, content={"detail": "Photo account service temporarily unavailable"})
     # Gate both submission routes before body parsing. The async image
     # storage flag alone does not disable the older synchronous route.
     if (
@@ -777,8 +793,14 @@ async def photo_erasure_request(
     from app.db.connection import get_db_pool
     from app.domain.photo_erasure_intake import ErasureReauthenticationFailed, accept_erasure_intent
 
+    from app.domain.photo_erasure_journal import JournalUnavailable, get_journal
     try:
-        receipt = await accept_erasure_intent(get_db_pool(), uuid.UUID(user_id), request.password, request.receipt)
+        receipt = await accept_erasure_intent(
+            get_db_pool(), uuid.UUID(user_id), request.password, request.receipt,
+            journal=get_journal(settings),
+        )
+    except JournalUnavailable:
+        raise HTTPException(status_code=503, detail="Erasure request could not be confirmed; please contact support.") from None
     except ErasureReauthenticationFailed:
         raise HTTPException(status_code=403, detail="Authentication confirmation failed") from None
     except UniqueViolationError:
@@ -983,4 +1005,6 @@ async def get_consent_status(user_id: str = Depends(rate_limit_by_user(GENERAL_P
         "consent_type": REQUIRED_CONSENT_TYPE,
         "required_policy_version": version,
         "has_valid_consent": valid,
+        **({"photo_account_erasure_available": bool(settings.private_photo_erasure_intake_enabled
+                 and settings.photo_erasure_journal_url)} if settings.private_photo_beta else {}),
     }

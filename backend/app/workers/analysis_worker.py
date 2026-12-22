@@ -240,6 +240,7 @@ async def run_forever(
     *,
     poll_interval_seconds: float = EMPTY_QUEUE_POLL_INTERVAL_SECONDS,
     stop_event: Optional[asyncio.Event] = None,
+    before_claim=None,
 ) -> None:
     """`stop_event`, when given, is checked between cycles -- set it
     (e.g. from a SIGTERM/SIGINT handler, see _main's
@@ -248,6 +249,8 @@ async def run_forever(
     preserves the original unconditional-loop behavior for any
     existing caller (e.g. tests) that never passes one."""
     while stop_event is None or not stop_event.is_set():
+        if before_claim is not None:
+            await before_claim()
         claimed = await run_one_cycle(job_queue, execution_service)
         if not claimed:
             await asyncio.sleep(poll_interval_seconds)
@@ -289,6 +292,11 @@ async def _main() -> None:
     pool = await settings.open_pool("niziri-analysis-worker")
     execution_service: Optional[AnalysisExecutionService] = None
     try:
+        journal = None
+        if settings.photo_erasure_journal_url:
+            from app.domain.photo_erasure_journal import get_journal
+            journal = get_journal(settings)
+            await journal.assert_available(pool)
         safety_engine = SafetyEngine()
         object_storage = CloudflareR2ObjectStorage(
             account_id=settings.r2_account_id,
@@ -313,7 +321,8 @@ async def _main() -> None:
         stop_event = asyncio.Event()
         _install_graceful_shutdown(stop_event)
         logger.info("analysis_worker: starting main loop")
-        await run_forever(job_queue, execution_service, stop_event=stop_event)
+        await run_forever(job_queue, execution_service, stop_event=stop_event,
+                          before_claim=(lambda: journal.assert_available(pool)) if journal else None)
         logger.info("analysis_worker: graceful shutdown signal received, main loop exited")
     finally:
         # Executor lifecycle (System Integrity Gate V1, section 5):

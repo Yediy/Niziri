@@ -18,7 +18,7 @@ def receipt_hash(receipt: str) -> str:
     return sha256(receipt.encode("ascii")).hexdigest()
 
 
-async def accept_erasure_intent(pool: asyncpg.Pool, user_id: UUID, password: str, receipt: str | None = None) -> str:
+async def accept_erasure_intent(pool: asyncpg.Pool, user_id: UUID, password: str, receipt: str | None = None, *, journal) -> str:
     if not 1 <= len(password.encode("utf-8")) <= 72:
         raise ErasureReauthenticationFailed()
 
@@ -32,6 +32,8 @@ async def accept_erasure_intent(pool: asyncpg.Pool, user_id: UUID, password: str
             )
             if user is None or not await asyncio.to_thread(verify_password, password, user["password_hash"]):
                 raise ErasureReauthenticationFailed()
+            # Independent commit before the main transaction can acknowledge deletion.
+            await journal.record(user_id, receipt_hash(receipt))
             await conn.execute(
                 "INSERT INTO photo_account_erasure (receipt_hash, user_id) VALUES ($1, $2)",
                 receipt_hash(receipt), user_id,

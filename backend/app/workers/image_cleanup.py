@@ -90,16 +90,20 @@ async def run_cleanup_sweep(
     return result
 
 
-async def finalize_ready_photo_erasures(dsn: str) -> int:
+async def finalize_ready_photo_erasures(dsn: str, *, journal=None, replay=False) -> int:
     """Only called in isolated staging with a dedicated worker credential."""
     conn = await asyncpg.connect(dsn, timeout=5, command_timeout=15)
     finalized = 0
     try:
         for row in await conn.fetch("SELECT user_id FROM public.ready_photo_erasures()"):
             try:
-                finalized += bool(await conn.fetchval(
-                    "SELECT public.finalize_photo_erasure($1)", row["user_id"],
-                ))
+                if journal is not None and not await journal.contains(row["user_id"], allow_locked=replay):
+                    logger.warning("Photo erasure has no independent journal confirmation; retaining intent")
+                    continue
+                done = await conn.fetchval("SELECT public.finalize_photo_erasure($1)", row["user_id"])
+                finalized += bool(done)
+                if done and journal is not None:
+                    await journal.mark_complete(row["user_id"])
             except (asyncpg.ForeignKeyViolationError, asyncpg.SerializationError):
                 logger.warning("photo erasure could not finalize; durable intent retained for retry")
     finally:
@@ -117,6 +121,11 @@ async def _main() -> None:
     settings = ImageWorkerSettings()
     pool = await settings.open_pool("niziri-image-cleanup")
     try:
+        journal = None
+        if settings.photo_erasure_journal_url:
+            from app.domain.photo_erasure_journal import get_journal
+            journal = get_journal(settings)
+            await journal.assert_available(pool)
         object_storage = CloudflareR2ObjectStorage(
             account_id=settings.r2_account_id,
             access_key_id=settings.r2_access_key_id,
@@ -134,7 +143,7 @@ async def _main() -> None:
             result.attempted, result.deleted, result.failed,
         )
         if settings.photo_erasure_database_url:
-            final_count = await finalize_ready_photo_erasures(settings.photo_erasure_database_url)
+            final_count = await finalize_ready_photo_erasures(settings.photo_erasure_database_url, journal=journal)
             logger.info("image_cleanup: private photo accounts finalized=%d", final_count)
     finally:
         await pool.close()

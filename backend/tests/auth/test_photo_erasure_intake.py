@@ -10,6 +10,11 @@ from app.config import settings
 @pytest.fixture
 def private_headers(monkeypatch):
     from pydantic import SecretStr
+    from unittest.mock import AsyncMock
+    from types import SimpleNamespace
+    from app.domain import photo_erasure_journal
+    monkeypatch.setattr(photo_erasure_journal, "get_journal",
+                        lambda _: SimpleNamespace(record=AsyncMock()))
 
     token = "synthetic-private-gateway-token-for-integration"
     monkeypatch.setattr(settings, "private_photo_beta", True)

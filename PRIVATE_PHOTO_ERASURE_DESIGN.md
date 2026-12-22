@@ -99,3 +99,11 @@ object lifecycle, or prove that the scheduler met the one-hour target.
   disabled through replay. That independent ledger/restore exercise is not
   implemented by this branch; treat it as a release blocker rather than
   claiming a restored copy is privacy-safe.
+
+## Independent restore candidate follow-up
+
+The next candidate introduces a separate pseudonymous journal plus fail-closed
+startup/runtime and offline replay safeguards. See
+[restore runbook](backend/operations/PHOTO_ERASURE_RESTORE_RUNBOOK.md). A provider
+deployment and real restore rehearsal still require separate provisioning and
+approval; this does not authorize production image intake.

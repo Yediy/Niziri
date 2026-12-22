@@ -51,7 +51,7 @@ _PLACEHOLDER_R2_MARKERS = ("changeme", "your-", "placeholder", "example")
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     environment: str = "development"
     # Account-only clients are not a security boundary. In beta, the
@@ -61,9 +61,18 @@ class Settings(BaseSettings):
     private_photo_beta: bool = False
     private_photo_erasure_intake_enabled: bool = False
     private_photo_gateway_token: Optional[SecretStr] = None
+    photo_erasure_journal_url: Optional[SecretStr] = None
+    photo_erasure_journal_key: Optional[SecretStr] = None
+    photo_erasure_journal_identity: Optional[str] = None
 
     @model_validator(mode="after")
     def validate_private_photo_beta(self):
+        from app.domain.photo_erasure_journal import validate_journal_settings
+        journal_ready = validate_journal_settings(self)
+        if self.private_photo_erasure_intake_enabled and not journal_ready:
+            raise ValueError("Photo erasure intake requires an independent restore journal")
+        if journal_ready and not self.private_photo_beta:
+            raise ValueError("Restore journal is only supported by the private photo candidate")
         if not self.private_photo_beta:
             if self.private_photo_erasure_intake_enabled:
                 raise ValueError("Photo erasure intake cannot run outside the private QA profile")
