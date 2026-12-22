@@ -10,7 +10,7 @@ from asyncpg.exceptions import UniqueViolationError
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, StrictBool, field_validator
 from redis.exceptions import RedisError
 
 from app.api.v2.analyses import router as analyses_v2_router
@@ -308,6 +308,7 @@ async def analyze(request: AnalyzeRequest, user_id: str = Depends(rate_limit_by_
 
 
 class SignupRequest(BaseModel):
+    age_18_or_older: StrictBool = False
     email: EmailStr
     password: str = Field(min_length=8, max_length=72)
 
@@ -324,6 +325,8 @@ async def signup(request: SignupRequest, _rl: None = Depends(rate_limit_by_ip(AU
     WITH CHECK already passed -- a server-generated id could never be
     known in advance to pre-satisfy it.
     """
+    if settings.private_photo_beta and not request.age_18_or_older:
+        raise HTTPException(status_code=422, detail="Confirm that you are 18 or older.")
     from app.db.connection import get_db_pool
     new_id = uuid.uuid4()
     password_hash = hash_password(request.password)
@@ -836,6 +839,7 @@ async def update_profile_route(request: ProfileUpdateRequest, user_id: str = Dep
 
 
 class ConsentGrantRequest(BaseModel):
+    age_18_or_older: StrictBool = False
     consent_type: str = "facial_analysis"
     policy_version: str
     purpose: str
@@ -847,7 +851,12 @@ class ConsentGrantRequest(BaseModel):
 @app.post("/consent")
 async def grant_consent(request: ConsentGrantRequest, user_id: str = Depends(rate_limit_by_user(GENERAL_POLICY))):
     from app.db.connection import get_db_pool
-    from app.db.consent_repository import record_consent
+    from app.db.consent_repository import PRIVATE_PHOTO_POLICY_VERSION, REQUIRED_CONSENT_TYPE, record_consent
+    if settings.private_photo_beta and request.consent_type == REQUIRED_CONSENT_TYPE:
+        if not request.age_18_or_older:
+            raise HTTPException(status_code=422, detail="Confirm that you are 18 or older.")
+        if request.policy_version != PRIVATE_PHOTO_POLICY_VERSION:
+            raise HTTPException(status_code=409, detail="Review and accept the current facial analysis consent.")
     result = await record_consent(
         get_db_pool(), uuid.UUID(user_id), request.consent_type, request.policy_version,
         request.purpose, request.jurisdiction, request.app_version, request.platform,
@@ -885,13 +894,15 @@ async def get_consent_status(user_id: str = Depends(rate_limit_by_user(GENERAL_P
     from app.db.consent_repository import (
         REQUIRED_CONSENT_TYPE,
         REQUIRED_POLICY_VERSION,
+        PRIVATE_PHOTO_POLICY_VERSION,
         has_valid_consent,
     )
+    version = PRIVATE_PHOTO_POLICY_VERSION if settings.private_photo_beta else REQUIRED_POLICY_VERSION
     valid = await has_valid_consent(
-        get_db_pool(), uuid.UUID(user_id), REQUIRED_CONSENT_TYPE, REQUIRED_POLICY_VERSION,
+        get_db_pool(), uuid.UUID(user_id), REQUIRED_CONSENT_TYPE, version,
     )
     return {
         "consent_type": REQUIRED_CONSENT_TYPE,
-        "required_policy_version": REQUIRED_POLICY_VERSION,
+        "required_policy_version": version,
         "has_valid_consent": valid,
     }

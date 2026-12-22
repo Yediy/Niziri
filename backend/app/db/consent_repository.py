@@ -25,6 +25,7 @@ import asyncpg
 
 REQUIRED_CONSENT_TYPE = "facial_analysis"
 REQUIRED_POLICY_VERSION = "1.0"
+PRIVATE_PHOTO_POLICY_VERSION = "2.0"
 
 
 async def record_consent(

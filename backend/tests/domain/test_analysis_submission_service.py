@@ -292,15 +292,11 @@ async def test_enqueue_failure_with_unreachable_storage_leaves_recoverable_refer
     )
     request_id = str(uuid.uuid4())
 
-    async def _store_then_break(image_bytes, *, region="global"):
-        stored = await EphemeralAnalysisImageStore(fake_storage).store(image_bytes, region=region)
+    async def _put_then_break(stored, image_bytes):
+        await EphemeralAnalysisImageStore(fake_storage).put_reserved(stored, image_bytes)
         fake_storage.unavailable = True  # storage goes down *after* the successful upload
-        return stored
 
-    # Patch just this instance's store() to flip storage unavailable
-    # right after a successful upload, so delete_if_confirmed() inside
-    # compensation genuinely cannot reach the backend.
-    service._image_store.store = _store_then_break
+    service._image_store.put_reserved = _put_then_break
 
     with pytest.raises(RuntimeError, match="simulated enqueue failure"):
         await service.submit(user_id, request_id, VALID_IMAGE_B64)

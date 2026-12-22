@@ -51,6 +51,8 @@ def _build_submission_service() -> AnalysisSubmissionService:
     app/storage/r2.py) -- so a disabled deployment never needs R2
     credentials configured at all; AnalysisSubmissionService.submit()
     itself is what actually refuses to proceed while the flag is off."""
+    from app.db.consent_repository import PRIVATE_PHOTO_POLICY_VERSION
+
     pool = get_db_pool()
     object_storage = CloudflareR2ObjectStorage(
         account_id=settings.r2_account_id or "",
@@ -65,6 +67,7 @@ def _build_submission_service() -> AnalysisSubmissionService:
         image_store=EphemeralAnalysisImageStore(object_storage),
         job_queue=PostgresJobQueue(pool),
         async_image_storage_enabled=settings.async_image_storage_enabled,
+        required_policy_version=PRIVATE_PHOTO_POLICY_VERSION if settings.private_photo_beta else None,
     )
 
 
