@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -188,6 +188,13 @@ class Settings(BaseSettings):
     # infrastructure.
     launch_home_region: str = "us-east"
     launch_cell_id: str = "use1-001"
+
+    # Product formulations vary by market. This is an explicit
+    # deployment audience, not the data-center region or a guessed user
+    # location. "global" preserves the existing fail-closed discovery
+    # scope; only a US-scoped deployment may deliberately use "us".
+    # Other specific markets need a reviewed data/config extension.
+    catalog_market_or_region: Literal["global", "us"] = "global"
 
     # RevenueCat billing synchronization (see BILLING_ARCHITECTURE.md).
     # Defaults False/unset -- an unconfigured deployment keeps using
