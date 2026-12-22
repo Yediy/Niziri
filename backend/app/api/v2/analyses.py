@@ -13,7 +13,9 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
 from app.config import settings
@@ -39,7 +41,33 @@ from app.queue.postgres_queue import PostgresJobQueue
 from app.storage.ephemeral_image_store import EphemeralAnalysisImageStore
 from app.storage.r2 import CloudflareR2ObjectStorage
 
-router = APIRouter(prefix="/api/v2/analyses", tags=["analyses"])
+class PhotoPayloadSafeRoute(APIRoute):
+    """Never echo the untrusted photo body in Pydantic validation errors.
+
+    FastAPI's default detail can include input (even the whole request
+    body if a required field is missing). Keep the ordinary GET error
+    contract intact; only photo submission needs this extra filter.
+    """
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def safe_handler(request: Request):
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                if request.method == "POST":
+                    raise HTTPException(
+                        status_code=422, detail="Invalid image submission or request identifier."
+                    ) from None
+                raise
+
+        return safe_handler
+
+
+router = APIRouter(
+    prefix="/api/v2/analyses", tags=["analyses"], route_class=PhotoPayloadSafeRoute
+)
 
 
 def _build_submission_service() -> AnalysisSubmissionService:

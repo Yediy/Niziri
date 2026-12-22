@@ -14,7 +14,8 @@ from app.storage.ephemeral_image_store import EphemeralAnalysisImageStore
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["db-reference", "ambiguous-put"])
-async def test_image_is_never_sent_without_committed_pointer(monkeypatch, failure):
+@pytest.mark.parametrize("image_format, media_type", [("JPEG", "image/jpeg"), ("PNG", "image/png"), ("WEBP", "image/webp")])
+async def test_image_is_never_sent_without_committed_pointer(monkeypatch, failure, image_format, media_type):
     events = []
     user_id, request_row_id = uuid4(), uuid4()
     pointer = {}
@@ -28,7 +29,7 @@ async def test_image_is_never_sent_without_committed_pointer(monkeypatch, failur
 
     async def put(key, image_bytes, *, content_type):
         assert pointer["image_object_key"] == key
-        assert image_bytes and content_type == "image/jpeg"
+        assert image_bytes and content_type == media_type
         events.append("put occurred")
         raise RuntimeError(failure)
 
@@ -48,7 +49,7 @@ async def test_image_is_never_sent_without_committed_pointer(monkeypatch, failur
         required_policy_version="2.0",
     )
     image = io.BytesIO()
-    Image.new("RGB", (20,20), "white").save(image, format="JPEG")
+    Image.new("RGB", (20,20), "white").save(image, format=image_format)
     with pytest.raises(RuntimeError, match=failure):
         await service.submit(user_id, str(uuid4()), base64.b64encode(image.getvalue()).decode())
     if failure == "db-reference":

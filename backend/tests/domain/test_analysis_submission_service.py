@@ -292,8 +292,8 @@ async def test_enqueue_failure_with_unreachable_storage_leaves_recoverable_refer
     )
     request_id = str(uuid.uuid4())
 
-    async def _put_then_break(stored, image_bytes):
-        await EphemeralAnalysisImageStore(fake_storage).put_reserved(stored, image_bytes)
+    async def _put_then_break(stored, image_bytes, *, content_type):
+        await EphemeralAnalysisImageStore(fake_storage).put_reserved(stored, image_bytes, content_type=content_type)
         fake_storage.unavailable = True  # storage goes down *after* the successful upload
 
     service._image_store.put_reserved = _put_then_break

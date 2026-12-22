@@ -106,6 +106,14 @@ MAX_ANALYSIS_BASE64_CHARS = 4_000_000
 MAX_ANALYSIS_DECODED_BYTES = 3_000_000
 MAX_ANALYSIS_IMAGE_LONG_EDGE = 2048
 MAX_ANALYSIS_IMAGE_PIXELS = 4_194_304
+# Same formats as the first-party web picker. Mobile converts to JPEG.
+# Passing these formats to Pillow restricts which parsers it invokes;
+# an unsupported file is rejected before storage (including TIFF/GIF).
+ANALYSIS_IMAGE_CONTENT_TYPES = {
+    "JPEG": "image/jpeg",
+    "PNG": "image/png",
+    "WEBP": "image/webp",
+}
 
 
 class AsyncImageStorageDisabledError(Exception):
@@ -142,28 +150,32 @@ class ImagePayloadTooLargeError(Exception):
     to have sent. The v2 HTTP layer maps this to 413."""
 
 
-def _reject_oversized_dimensions(image_bytes: bytes) -> None:
-    """Cheap, header-only image validation (section 7C). `Image.open()`
-    reads only the header to populate `.size`/`.format` -- it never
-    decompresses pixel data, unlike the CV worker's own
-    `cv2.imdecode()` later in the pipeline (RAW_IMAGE_LIFECYCLE.md).
-    Running this at submission time, before the image is ever stored
-    or enqueued, means a malformed or oversized image is rejected
-    synchronously with a safe client response instead of failing
-    asynchronously inside a worker job. Never surfaces the underlying
-    Pillow/decoder exception text -- only this module's own
-    InvalidImageError message does."""
+def _validate_image_header(image_bytes: bytes) -> str:
+    """Bounded header/integrity check, not full pixel decompression.
+    Restrict decoders to the documented still-image formats before
+    opening untrusted content, disallow animation/multiple frames and
+    return the detected media type for storage. Never surface underlying
+    decoder exception text (which may include user data).
+    """
     try:
-        with PILImage.open(io.BytesIO(image_bytes)) as img:
+        with PILImage.open(
+            io.BytesIO(image_bytes), formats=list(ANALYSIS_IMAGE_CONTENT_TYPES)
+        ) as img:
             width, height = img.size
+            if not (0 < width <= MAX_ANALYSIS_IMAGE_LONG_EDGE
+                    and 0 < height <= MAX_ANALYSIS_IMAGE_LONG_EDGE):
+                raise InvalidImageError("image dimensions exceed the maximum allowed size")
+            if width * height > MAX_ANALYSIS_IMAGE_PIXELS:
+                raise InvalidImageError("image pixel count exceeds the maximum allowed size")
+            if img.format not in ANALYSIS_IMAGE_CONTENT_TYPES or getattr(img, "n_frames", 1) != 1:
+                raise InvalidImageError("only single-frame JPEG, PNG or WebP images are supported")
+            content_type = ANALYSIS_IMAGE_CONTENT_TYPES[img.format]
             img.verify()
-    except Exception as e:
-        raise InvalidImageError("image_base64 does not decode to a supported image") from e
-
-    if width > MAX_ANALYSIS_IMAGE_LONG_EDGE or height > MAX_ANALYSIS_IMAGE_LONG_EDGE:
-        raise InvalidImageError("image dimensions exceed the maximum allowed size")
-    if width * height > MAX_ANALYSIS_IMAGE_PIXELS:
-        raise InvalidImageError("image pixel count exceeds the maximum allowed size")
+    except InvalidImageError:
+        raise
+    except Exception:
+        raise InvalidImageError("image_base64 does not decode to a supported image") from None
+    return content_type
 
 
 @dataclass(frozen=True)
@@ -284,7 +296,7 @@ class AnalysisSubmissionService:
             raise ImagePayloadTooLargeError("decoded image exceeds the maximum allowed size")
 
         try:
-            _reject_oversized_dimensions(image_bytes)
+            content_type = _validate_image_header(image_bytes)
         except InvalidImageError:
             await self._usage_policy_service.release_reservation(user_id, reservation.id)
             observability_events.analysis_submission(
@@ -315,7 +327,7 @@ class AnalysisSubmissionService:
                 self._pool, user_id, req["id"],
                 image_object_key=stored.object_key, image_expires_at=stored.expires_at,
             )
-            await self._image_store.put_reserved(stored, image_bytes)
+            await self._image_store.put_reserved(stored, image_bytes, content_type=content_type)
         except Exception:
             # A failed response is not proof the object is absent. Keep
             # the pointer for the worker to retry at expiry instead of
@@ -363,8 +375,8 @@ class AnalysisSubmissionService:
             confirmed_deleted = await self._image_store.delete_if_confirmed(stored.object_key)
         except Exception:
             logger.warning(
-                "analysis_submission: orphan-cleanup delete raised for object_key=%s (analysis_request_id=%s)",
-                stored.object_key, analysis_request_id, exc_info=True,
+                "analysis_submission: orphan-cleanup delete raised (analysis_request_id=%s)",
+                analysis_request_id,
             )
 
         if confirmed_deleted:
@@ -382,7 +394,7 @@ class AnalysisSubmissionService:
         except Exception:
             logger.error(
                 "analysis_submission: could not release usage reservation for analysis_request_id=%s",
-                analysis_request_id, exc_info=True,
+                analysis_request_id,
             )
 
         try:
@@ -390,7 +402,7 @@ class AnalysisSubmissionService:
         except Exception:
             logger.error(
                 "analysis_submission: could not mark analysis_request_id=%s FAILED after enqueue failure",
-                analysis_request_id, exc_info=True,
+                analysis_request_id,
             )
 
     async def _await_concurrent_replay(
