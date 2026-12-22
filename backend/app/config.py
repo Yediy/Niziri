@@ -54,6 +54,10 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     environment: str = "development"
+    # Synthetic protected staging can exercise the emergency gate without
+    # production credentials. Production is blocked unconditionally in
+    # this temporary safety candidate, independent of this setting.
+    account_only_beta: bool = False
 
     jwt_secret: str
     redis_url: str

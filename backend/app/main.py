@@ -6,8 +6,9 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Literal
 
 from asyncpg.exceptions import UniqueViolationError
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from redis.exceptions import RedisError
 
@@ -84,6 +85,24 @@ app = FastAPI(
     openapi_url="/openapi.json" if settings.enable_docs else None,
     lifespan=lifespan,
 )
+
+@app.middleware("http")
+async def refuse_public_photo_submissions(request: Request, call_next):
+    # Emergency safety candidate: the old synchronous route does not
+    # consult ASYNC_IMAGE_STORAGE_ENABLED. Both submission paths must
+    # be blocked before authentication, body parsing or any processing.
+    # This production guard is intentionally unconditional until the
+    # reviewed release candidate replaces this temporary image.
+    if (
+        (settings.is_production or settings.account_only_beta)
+        and request.method == "POST"
+        and request.url.path.rstrip("/") in {"/analyze", "/api/v2/analyses"}
+    ):
+        return JSONResponse(
+            status_code=503, content={"detail": "Face scans are unavailable."}
+        )
+    return await call_next(request)
+
 
 app.add_middleware(
     CORSMiddleware,
