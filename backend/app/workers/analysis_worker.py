@@ -272,8 +272,7 @@ def _install_graceful_shutdown(stop_event: asyncio.Event) -> None:
 
 
 async def _main() -> None:
-    from app.config import settings
-    from app.db.connection import init_db_pool, get_db_pool, close_db_pool
+    from app.workers.image_worker_settings import AnalysisWorkerSettings
     from app.domain.entitlement import UsagePolicyService, build_entitlement_service
     from app.domain.product_matching_service import ProductMatchingService
     from app.domain.safety_engine import SafetyEngine
@@ -284,16 +283,16 @@ async def _main() -> None:
     from app.storage.ephemeral_image_store import EphemeralAnalysisImageStore
     from app.storage.r2 import CloudflareR2ObjectStorage
 
-    await init_db_pool()
+    settings = AnalysisWorkerSettings()
+    pool = await settings.open_pool("niziri-analysis-worker")
     execution_service: Optional[AnalysisExecutionService] = None
     try:
-        pool = get_db_pool()
         safety_engine = SafetyEngine()
         object_storage = CloudflareR2ObjectStorage(
-            account_id=settings.r2_account_id or "",
-            access_key_id=settings.r2_access_key_id or "",
-            secret_access_key=settings.r2_secret_access_key or "",
-            bucket=settings.r2_bucket or "",
+            account_id=settings.r2_account_id,
+            access_key_id=settings.r2_access_key_id,
+            secret_access_key=settings.r2_secret_access_key,
+            bucket=settings.r2_bucket,
             endpoint_url=settings.r2_endpoint,
         )
         execution_service = AnalysisExecutionService(
@@ -301,7 +300,7 @@ async def _main() -> None:
             pipeline=FacialAnalysisPipeline(),
             scorer=FacialScorer(),
             plan_service=PlanService(),
-            usage_policy_service=UsagePolicyService(pool, build_entitlement_service(pool)),
+            usage_policy_service=UsagePolicyService(pool, build_entitlement_service(pool, worker_settings=settings)),
             product_matching_service=ProductMatchingService(pool, safety_engine),
             safety_engine=safety_engine,
             image_store=EphemeralAnalysisImageStore(object_storage),
@@ -321,7 +320,7 @@ async def _main() -> None:
         # happen before the database pool underneath it disappears.
         if execution_service is not None:
             execution_service.close()
-        await close_db_pool()
+        await pool.close()
 
 
 if __name__ == "__main__":
