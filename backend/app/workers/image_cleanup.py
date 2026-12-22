@@ -79,11 +79,11 @@ async def _main() -> None:
     """Real entry point: `python -m app.workers.image_cleanup`. Not
     itself a scheduler -- run this on whatever cadence the deployment's
     job scheduler configures (see WORKER_OPERATIONS.md)."""
-    from app.config import settings
-    from app.db.connection import init_db_pool, get_db_pool, close_db_pool
+    from app.workers.image_worker_settings import ImageWorkerSettings
     from app.storage.r2 import CloudflareR2ObjectStorage
 
-    await init_db_pool()
+    settings = ImageWorkerSettings()
+    pool = await settings.open_pool("niziri-image-cleanup")
     try:
         object_storage = CloudflareR2ObjectStorage(
             account_id=settings.r2_account_id,
@@ -93,13 +93,13 @@ async def _main() -> None:
             endpoint_url=settings.r2_endpoint,
         )
         image_store = EphemeralAnalysisImageStore(object_storage)
-        result = await run_cleanup_sweep(get_db_pool(), image_store)
+        result = await run_cleanup_sweep(pool, image_store)
         logger.info(
             "image_cleanup: sweep complete -- attempted=%d deleted=%d failed=%d",
             result.attempted, result.deleted, result.failed,
         )
     finally:
-        await close_db_pool()
+        await pool.close()
 
 
 if __name__ == "__main__":
