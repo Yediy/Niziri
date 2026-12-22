@@ -18,7 +18,7 @@ def receipt_hash(receipt: str) -> str:
     return sha256(receipt.encode("ascii")).hexdigest()
 
 
-async def accept_erasure_intent(pool: asyncpg.Pool, user_id: UUID, password: str, receipt: str | None = None) -> str:
+async def accept_erasure_intent(pool: asyncpg.Pool, user_id: UUID, password: str, receipt: str | None = None, *, fixture_email: str | None = None) -> str:
     if not 1 <= len(password.encode("utf-8")) <= 72:
         raise ErasureReauthenticationFailed()
 
@@ -27,10 +27,12 @@ async def accept_erasure_intent(pool: asyncpg.Pool, user_id: UUID, password: str
         async with conn.transaction():
             await conn.execute("SELECT set_config('app.current_user_id', $1, true)", str(user_id))
             user = await conn.fetchrow(
-                "SELECT password_hash FROM users WHERE id = $1 AND is_active AND deleted_at IS NULL FOR UPDATE",
+                "SELECT password_hash, email FROM users WHERE id = $1 AND is_active AND deleted_at IS NULL FOR UPDATE",
                 user_id,
             )
-            if user is None or not await asyncio.to_thread(verify_password, password, user["password_hash"]):
+            if user is None or (fixture_email is not None and user["email"] != fixture_email):
+                raise ErasureReauthenticationFailed()
+            if not await asyncio.to_thread(verify_password, password, user["password_hash"]):
                 raise ErasureReauthenticationFailed()
             await conn.execute(
                 "INSERT INTO photo_account_erasure (receipt_hash, user_id) VALUES ($1, $2)",

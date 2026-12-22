@@ -778,7 +778,10 @@ async def photo_erasure_request(
     from app.domain.photo_erasure_intake import ErasureReauthenticationFailed, accept_erasure_intent
 
     try:
-        receipt = await accept_erasure_intent(get_db_pool(), uuid.UUID(user_id), request.password, request.receipt)
+        receipt = await accept_erasure_intent(
+            get_db_pool(), uuid.UUID(user_id), request.password, request.receipt,
+            fixture_email=settings.private_photo_erasure_fixture_email,
+        )
     except ErasureReauthenticationFailed:
         raise HTTPException(status_code=403, detail="Authentication confirmation failed") from None
     except UniqueViolationError:

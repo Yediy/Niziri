@@ -60,10 +60,16 @@ class Settings(BaseSettings):
 
     private_photo_beta: bool = False
     private_photo_erasure_intake_enabled: bool = False
+    private_photo_erasure_fixture_email: Optional[str] = None
     private_photo_gateway_token: Optional[SecretStr] = None
 
     @model_validator(mode="after")
     def validate_private_photo_beta(self):
+        if self.private_photo_erasure_fixture_email is not None:
+            import re
+            if (not self.private_photo_erasure_intake_enabled
+                or not re.fullmatch(r"qa-erasure-[a-z0-9]{12,48}@example[.]com", self.private_photo_erasure_fixture_email)):
+                raise ValueError("Invalid disposable private photo erasure fixture configuration")
         if not self.private_photo_beta:
             if self.private_photo_erasure_intake_enabled:
                 raise ValueError("Photo erasure intake cannot run outside the private QA profile")

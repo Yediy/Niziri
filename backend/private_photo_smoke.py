@@ -15,6 +15,20 @@ from alembic.config import Config
 import httpx
 
 
+ERASURE_FIXTURE_CLOCK_SQL = """
+UPDATE public.photo_account_erasure e
+SET requested_at=least(e.requested_at, now()-interval '61 minutes')
+FROM public.users u
+WHERE e.user_id=u.id AND u.email=:'fixture_email'
+AND e.completed_at IS NULL AND NOT u.is_active
+AND (SELECT count(*) FROM public.analysis_requests
+WHERE user_id=u.id AND status='COMPLETED') >= 2
+AND NOT EXISTS (
+SELECT 1 FROM public.analysis_requests WHERE user_id=u.id
+AND (image_object_key IS NOT NULL OR status NOT IN ('COMPLETED','FAILED'))
+);
+"""
+
 def stop_process(proc):
     if proc.poll() is None:
         proc.terminate()
@@ -25,7 +39,7 @@ def stop_process(proc):
             proc.wait()
 
 
-def main():
+def main(*, erasure_fixture: bool = False):
     if os.environ.get("PRIVATE_PHOTO_BETA") != "true":
         raise SystemExit("Refusing to start without explicit PRIVATE_PHOTO_BETA=true")
     allowed_env = {
@@ -41,6 +55,9 @@ def main():
     gateway_token = os.environ.get("PRIVATE_PHOTO_GATEWAY_TOKEN", "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", gateway_token):
         raise SystemExit("Missing or invalid server-side gateway token")
+    fixture_email = os.environ.get("PRIVATE_PHOTO_ERASURE_FIXTURE_EMAIL", "")
+    if erasure_fixture and not re.fullmatch(r"qa-erasure-[a-z0-9]{12,48}@example[.]com", fixture_email):
+        raise SystemExit("Fixture mode requires an isolated qa-erasure-<random>@example.com account")
     workers.update(ENVIRONMENT="staging", PRIVATE_PHOTO_BETA="true", DB_POOL_MIN_SIZE="1", DB_POOL_MAX_SIZE="2")
 
     stopping = False
@@ -58,8 +75,11 @@ def main():
         pg_started = False
         stack = []
         try:
-            def run_pg(name, *args, **kwargs):
-                return subprocess.run([str(pg / name), *args], env=workers, check=True, timeout=40, **kwargs)
+            def run_pg(name, *args, env_password=None, **kwargs):
+                env = {**workers}
+                if env_password is not None:
+                    env["PGPASSWORD"] = env_password
+                return subprocess.run([str(pg / name), *args], env=env, check=True, timeout=40, **kwargs)
 
             run_pg("initdb", "-D", data, "-U", "postgres",
                    "--auth-local=trust", "--auth-host=scram-sha-256", stdout=subprocess.DEVNULL)
@@ -75,6 +95,21 @@ def main():
                    input=f"ALTER ROLE skincare_app PASSWORD '{app_password}';\n",
                    text=True, stdout=subprocess.DEVNULL)
             workers["DATABASE_URL"] = f"postgresql://skincare_app:{app_password}@127.0.0.1:5432/skincare_test"
+            cleanup_env = {**workers}
+            if erasure_fixture:
+                eraser_password = secrets.token_hex(32)
+                run_pg("psql", "-h", work, "-U", "postgres", "-d", "skincare_test", "-v", "ON_ERROR_STOP=1",
+                       input=("CREATE ROLE photo_fixture_eraser LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS "
+                              f"PASSWORD '{eraser_password}' IN ROLE skincare_photo_eraser;\n"),
+                       text=True, stdout=subprocess.DEVNULL)
+                # Verify the restricted login works before the API can
+                # ever accept a receipt. No owner DSN enters the worker.
+                run_pg("psql", "-h", "127.0.0.1", "-p", "5432", "-U", "photo_fixture_eraser",
+                       "-d", "skincare_test", "-c", "SELECT count(*) FROM public.ready_photo_erasures()",
+                       env_password=eraser_password, stdout=subprocess.DEVNULL)
+                cleanup_env["PHOTO_ERASURE_DATABASE_URL"] = (
+                    f"postgresql://photo_fixture_eraser:{eraser_password}@127.0.0.1:5432/skincare_test"
+                )
             stack.append(subprocess.Popen([
                 "redis-server", "--bind", "127.0.0.1", "--protected-mode", "yes",
                 "--port", "6379", "--save", "", "--appendonly", "no", "--dir", work,
@@ -92,6 +127,11 @@ def main():
                 "JWT_SECRET": secrets.token_hex(32),
                 "PASSWORD_RESET_EMAIL_DELIVERY_KEY": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
             }
+            if erasure_fixture:
+                api_env.update(
+                    PRIVATE_PHOTO_ERASURE_INTAKE_ENABLED="true",
+                    PRIVATE_PHOTO_ERASURE_FIXTURE_EMAIL=fixture_email,
+                )
             stack.append(subprocess.Popen(
                 [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "::", "--port", "8000"],
                 env=api_env,
@@ -116,8 +156,19 @@ def main():
                     if cleanup and cleanup.poll() not in (None, 0):
                         raise RuntimeError("Private photo cleanup exited unsuccessfully")
                     if (cleanup is None or cleanup.poll() == 0) and time.monotonic() >= next_cleanup:
+                        if erasure_fixture:
+                            # No API hook, shared DB or arbitrary user: only
+                            # this fresh loopback cluster's named synthetic
+                            # fixture can age, and only after two completed
+                            # scans with no remaining tracked R2 objects.
+                            run_pg(
+                                "psql", "-h", work, "-U", "postgres", "-d", "skincare_test",
+                                "-v", "ON_ERROR_STOP=1", "-v", f"fixture_email={fixture_email}",
+                                input=ERASURE_FIXTURE_CLOCK_SQL,
+                                text=True, stdout=subprocess.DEVNULL,
+                            )
                         cleanup = subprocess.Popen(
-                            [sys.executable, "-m", "app.workers.image_cleanup"], env=workers,
+                            [sys.executable, "-m", "app.workers.image_cleanup"], env=cleanup_env,
                         )
                         stack[3:] = [cleanup]
                         next_cleanup = time.monotonic() + 60
