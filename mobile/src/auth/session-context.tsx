@@ -10,7 +10,7 @@ import { restoreSession, type SessionState } from "./restore-session";
 type SessionContextValue = {
   state: SessionState;
   signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string) => Promise<void>;
+  signUp: (email: string, password: string, age18OrOlder?: true) => Promise<void>;
   signOut: () => Promise<void>;
   deleteAccount: () => Promise<void>;
 };
@@ -54,8 +54,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         await tokenStorage.setTokenPair(tokens);
         setState({ status: "AUTHENTICATED" });
       },
-      async signUp(email, password) {
-        await signup({ email, password });
+      async signUp(email, password, age18OrOlder) {
+        await signup({ email, password, ...(age18OrOlder ? { age_18_or_older: true } : {}) });
         const tokens = await login({ email, password });
         await tokenStorage.setTokenPair(tokens);
         setState({ status: "AUTHENTICATED" });

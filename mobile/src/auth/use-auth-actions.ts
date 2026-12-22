@@ -18,7 +18,8 @@ export function useSignInMutation() {
 export function useSignUpMutation() {
   const { signUp } = useSession();
   return useMutation({
-    mutationFn: (input: { email: string; password: string }) => signUp(input.email, input.password),
+    mutationFn: (input: { email: string; password: string; age_18_or_older?: true }) =>
+      signUp(input.email, input.password, input.age_18_or_older),
   });
 }
 

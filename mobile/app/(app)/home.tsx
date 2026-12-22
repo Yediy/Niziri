@@ -30,14 +30,14 @@ export default function AppHome() {
       <Card>
         <Row label="Profile" value={profileQuery.data?.profile_set ? "Complete" : "Incomplete"} />
         <Row
-          label="Consent"
-          value={consentQuery.data?.has_valid_consent ? "Up to date" : "Needs attention"}
+          label="Face-photo consent"
+          value={consentQuery.data?.required_policy_version === "2.0" && consentQuery.data.has_valid_consent ? "Granted" : "Not granted"}
         />
       </Card>
 
       <Card>
         <Text style={[theme.typography.subtitle, { color: theme.colors.foreground }]}>Skin analysis</Text>
-        {PHOTO_ANALYSIS_ENABLED ? (
+        {PHOTO_ANALYSIS_ENABLED && consentQuery.data?.required_policy_version === "2.0" ? (
           <>
             <Text style={[theme.typography.body, { color: theme.colors.muted }]}>
               Take a photo to get an image-derived estimate of your skin&apos;s appearance, your top priorities,

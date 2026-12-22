@@ -3,6 +3,7 @@ import { getAnalysis, getAnalysisHistory, submitAnalysis } from "@/api/analysis-
 import { authorizedRequest } from "@/auth/auth-client-singleton";
 
 jest.mock("@/auth/auth-client-singleton");
+jest.mock("@/constants/config", () => ({ PHOTO_ANALYSIS_ENABLED: true }));
 
 const mockAuthorizedRequest = authorizedRequest as jest.Mock;
 

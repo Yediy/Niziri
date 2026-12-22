@@ -4,6 +4,9 @@ import { Text } from "react-native";
 
 import { ApiError } from "@/api/errors";
 import { useSignUpMutation } from "@/auth/use-auth-actions";
+import { AdultConfirmation } from "@/components/adult-confirmation";
+import { PolicyLinks } from "@/components/policy-links";
+import { PHOTO_ANALYSIS_ENABLED } from "@/constants/config";
 import { Button } from "@/components/button";
 import { Screen } from "@/components/screen";
 import { TextField } from "@/components/text-field";
@@ -16,13 +19,14 @@ export default function SignUp() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [adult, setAdult] = useState(false);
   const signUp = useSignUpMutation();
 
   const passwordTooShort = password.length > 0 && password.length < MIN_PASSWORD_LENGTH;
 
   function handleSubmit() {
-    if (passwordTooShort) return;
-    signUp.mutate({ email, password });
+    if (!adult || passwordTooShort) return;
+    signUp.mutate({ email, password, ...(PHOTO_ANALYSIS_ENABLED ? { age_18_or_older: true } : {}) });
   }
 
   const errorMessage =
@@ -57,11 +61,14 @@ export default function SignUp() {
         hint={`At least ${MIN_PASSWORD_LENGTH} characters.`}
         error={passwordTooShort ? `Password must be at least ${MIN_PASSWORD_LENGTH} characters.` : undefined}
       />
+      <Text style={[theme.typography.body, { color: theme.colors.foreground }]}>Brandon Gantt operates Niziri. Niziri is for adults 18 and older.</Text>
+      <PolicyLinks />
+      <AdultConfirmation checked={adult} onChange={setAdult} />
       <Button
         label="Create account"
         onPress={handleSubmit}
         loading={signUp.isPending}
-        disabled={!email || !password || passwordTooShort}
+        disabled={!adult || !email || !password || passwordTooShort}
       />
       <Button label="Back" onPress={() => router.back()} variant="secondary" />
     </Screen>

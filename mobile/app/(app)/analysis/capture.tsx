@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { CameraView } from "expo-camera";
 import { useRouter } from "expo-router";
 import React, { useCallback, useEffect, useReducer, useRef, useState } from "react";
@@ -19,6 +20,7 @@ import { useSubmitAnalysis } from "@/analysis/use-submit-analysis";
 import { Button } from "@/components/button";
 import { LoadingState } from "@/components/loading-state";
 import { Screen } from "@/components/screen";
+import { queryKeys } from "@/query/keys";
 import { useTheme } from "@/theme/theme-provider";
 
 /**
@@ -39,6 +41,7 @@ export default function CaptureScreen() {
   const cameraRef = useRef<CameraView>(null);
   const permission = useCameraPermissionState();
   const submission = useSubmitAnalysis();
+  const queryClient = useQueryClient();
 
   // Wrapped to a plain 2-arg reducer at the call site: useReducer's
   // React 19 typing requires an exact-arity reducer, while
@@ -200,14 +203,16 @@ export default function CaptureScreen() {
             // never bypassed client-side; the backend's own denial is
             // what routes this, not a local guess.
             setConsentDenied(true);
+            void queryClient.invalidateQueries({ queryKey: queryKeys.consent, exact: true }).finally(() => {
+              router.replace("/(app)/analysis");
+            });
           }
         },
       },
     );
-  }, [capture, router, submission]);
+  }, [capture, queryClient, router, submission]);
 
   if (consentDenied) {
-    router.replace("/(onboarding)/consent");
     return <LoadingState label="Redirecting…" />;
   }
 

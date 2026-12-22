@@ -20,7 +20,7 @@ jest.mock("@/auth/session-context", () => ({
 }));
 jest.mock("@/api/consent-api", () => ({
   getConsentStatus: async () => ({
-    consent_type: "facial_analysis", required_policy_version: "v-test",
+    consent_type: "facial_analysis", required_policy_version: "1.0",
     has_valid_consent: mockConsentSaved,
   }),
   grantConsent: async () => {

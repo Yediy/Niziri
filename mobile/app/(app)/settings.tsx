@@ -9,6 +9,7 @@ import { Screen } from "@/components/screen";
 import {
   ACCOUNT_DELETION_URL,
   APP_VERSION,
+  PHOTO_ANALYSIS_ENABLED,
   PRIVACY_POLICY_URL,
   SUPPORT_URL,
   TERMS_URL,
@@ -23,11 +24,13 @@ export default function Settings() {
   const deleteAccount = useDeleteAccountMutation();
   const consentQuery = useConsentQuery({ enabled: true });
   const withdrawConsent = useWithdrawConsentMutation();
+  const photoConsent = consentQuery.data?.required_policy_version === "2.0";
+  const accountOnly = !PHOTO_ANALYSIS_ENABLED && consentQuery.data?.required_policy_version === "1.0";
 
   function confirmDelete() {
     Alert.alert(
       "Delete account",
-      "This permanently deletes your account and signs you out on every device. This can't be undone.",
+      "This sends a deletion request to the service. If the service accepts it, you will be signed out here. For photos, prior analyses, or confirmation that all data was erased, use the deletion page.",
       [
         { text: "Cancel", style: "cancel" },
         { text: "Delete", style: "destructive", onPress: () => deleteAccount.mutate() },
@@ -57,10 +60,10 @@ export default function Settings() {
 
       <Section title="Privacy">
         <Text style={[theme.typography.body, { color: theme.colors.muted }]}>
-          Facial analysis consent:{" "}
-          {consentQuery.data?.has_valid_consent ? "Granted" : "Not granted"}
+          Face-photo consent:{" "}
+          {photoConsent && consentQuery.data?.has_valid_consent ? "Granted" : "Not granted"}
         </Text>
-        {consentQuery.data?.has_valid_consent ? (
+        {photoConsent && consentQuery.data?.has_valid_consent ? (
           <Button
             label="Withdraw consent"
             variant="secondary"
@@ -71,44 +74,26 @@ export default function Settings() {
         {withdrawConsent.isError ? <ErrorState error={withdrawConsent.error} /> : null}
       </Section>
 
-      {/* Release URL seams (V1 account recovery / release-foundation
-          pass, Part 11): each link is present only when its URL is
-          actually configured -- an unconfigured dev build simply
-          omits the row rather than showing a broken link. This pass
-          does not author privacy/terms/support content; see
-          ACCOUNT_RECOVERY_ARCHITECTURE.md. */}
-      {PRIVACY_POLICY_URL || TERMS_URL || SUPPORT_URL || ACCOUNT_DELETION_URL ? (
-        <Section title="Legal & support">
-          {PRIVACY_POLICY_URL ? (
-            <Button label="Privacy policy" variant="secondary" onPress={() => Linking.openURL(PRIVACY_POLICY_URL!)} />
-          ) : null}
-          {TERMS_URL ? (
-            <Button label="Terms of service" variant="secondary" onPress={() => Linking.openURL(TERMS_URL!)} />
-          ) : null}
-          {SUPPORT_URL ? (
-            <Button label="Support" variant="secondary" onPress={() => Linking.openURL(SUPPORT_URL!)} />
-          ) : null}
-          {ACCOUNT_DELETION_URL ? (
-            <Button
-              label="Delete account (web)"
-              variant="secondary"
-              onPress={() => Linking.openURL(ACCOUNT_DELETION_URL!)}
-            />
-          ) : null}
-        </Section>
-      ) : null}
+      <Section title="Legal & support">
+        <Button label="Privacy policy" variant="secondary" onPress={() => Linking.openURL(PRIVACY_POLICY_URL)} />
+        <Button label="Terms of service" variant="secondary" onPress={() => Linking.openURL(TERMS_URL)} />
+        <Button label="Support" variant="secondary" onPress={() => Linking.openURL(SUPPORT_URL)} />
+        <Button label="Request account or photo deletion" variant="secondary" onPress={() => Linking.openURL(ACCOUNT_DELETION_URL)} />
+      </Section>
 
       <Section>
         <Button label="Sign out" variant="secondary" onPress={() => signOut.mutate()} loading={signOut.isPending} />
       </Section>
 
-      <Section>
-        <Button label="Delete account" variant="danger" onPress={confirmDelete} loading={deleteAccount.isPending} />
-        {deleteAccount.isError ? <ErrorState error={deleteAccount.error} /> : null}
-      </Section>
+      {accountOnly ? (
+        <Section>
+          <Button label="Delete account" variant="danger" onPress={confirmDelete} loading={deleteAccount.isPending} />
+          {deleteAccount.isError ? <ErrorState error={deleteAccount.error} /> : null}
+        </Section>
+      ) : null}
 
       <Text style={[theme.typography.caption, { color: theme.colors.muted, textAlign: "center" }]}>
-        Version {APP_VERSION}
+        Brandon Gantt operating as Niziri · Adults 18+ · Version {APP_VERSION}
       </Text>
     </Screen>
   );

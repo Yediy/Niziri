@@ -18,7 +18,7 @@ jest.mock("@/auth/session-context", () => ({
 }));
 
 
-async function renderAndSubmit(ui: React.ReactElement, button: string) {
+async function renderAndSubmit(ui: React.ReactElement, button: string, confirmAdult = false) {
   const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false, gcTime: Infinity } } });
   await render(
     <ThemeProvider>
@@ -27,6 +27,10 @@ async function renderAndSubmit(ui: React.ReactElement, button: string) {
   );
   await fireEvent.changeText(screen.getByLabelText("Email"), "tester@example.com");
   await fireEvent.changeText(screen.getByLabelText("Password"), "test-placeholder-password");
+  if (confirmAdult) {
+    expect(screen.getByRole("button", { name: button })).toBeDisabled();
+    await fireEvent.press(screen.getByRole("checkbox", { name: "I confirm that I am 18 or older" }));
+  }
   await fireEvent.press(screen.getByRole("button", { name: button }));
 }
 
@@ -45,7 +49,7 @@ it("shows a recoverable error when login succeeds but local session saving throw
 
 it("directs a user back to sign-in if setup may have created the account", async () => {
   mockSignUp.mockRejectedValueOnce(new Error("Internal token storage diagnostic"));
-  await renderAndSubmit(<SignUp />, "Create account");
+  await renderAndSubmit(<SignUp />, "Create account", true);
   expect(await screen.findByText("Account setup didn’t finish. If you already created the account, try signing in.")).toBeTruthy();
   expect(screen.queryByText(/Internal token storage/)).toBeNull();
   expect(screen.getByRole("button", { name: "Create account" })).toBeEnabled();

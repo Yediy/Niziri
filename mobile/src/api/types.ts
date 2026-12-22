@@ -1,6 +1,6 @@
 import type { AuthTokens, ConsentStatus, MeResponse, Profile, ProfileUpdateInput } from "@/types/domain";
 
-export type SignupInput = { email: string; password: string };
+export type SignupInput = { email: string; password: string; age_18_or_older?: true };
 export type SignupResponse = { id: string; email: string; created_at: string };
 
 export type LoginInput = { email: string; password: string };
@@ -21,6 +21,7 @@ export type ConsentGrantInput = {
   consent_type?: string;
   policy_version: string;
   purpose: string;
+  age_18_or_older?: true;
   jurisdiction?: string;
   app_version?: string;
   platform?: string;
