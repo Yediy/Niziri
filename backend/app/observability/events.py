@@ -27,6 +27,7 @@ one is added later: a high-cardinality identifier belongs in a trace/
 log, never in a label set a time-series database has to index.
 """
 import logging
+import uuid
 from typing import Optional
 
 logger = logging.getLogger("app.observability")
@@ -39,7 +40,16 @@ def _emit(event: str, **fields) -> None:
 def analysis_submission(*, request_id: str, user_id: str, outcome: str) -> None:
     """outcome: QUEUED | REPLAY | QUOTA_DENIED | CONSENT_REQUIRED |
     INVALID_IMAGE | STORAGE_DISABLED | ERROR"""
-    _emit("analysis_submission", request_id=request_id, user_id=user_id, outcome=outcome)
+    # request_id is client supplied, and legacy clients are allowed
+    # opaque strings. Only a canonical UUID is safe to put in logs.
+    # Keep the original value out of free-text logs while preserving
+    # the durable idempotency contract and first-party correlation.
+    try:
+        canonical = str(uuid.UUID(request_id))
+        log_request_id = canonical if canonical == request_id else None
+    except (ValueError, TypeError, AttributeError):
+        log_request_id = None
+    _emit("analysis_submission", request_id=log_request_id, user_id=user_id, outcome=outcome)
 
 
 def queue_claim(*, job_type: str, job_id: Optional[str], claimed: bool) -> None:

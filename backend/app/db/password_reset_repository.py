@@ -98,14 +98,15 @@ async def get_token_status(pool: asyncpg.Pool, token_hash: str) -> Optional[dict
     a token that was superseded (a newer /password/forgot call
     invalidated it) or has since expired while the job sat in the
     queue -- 'avoid sending obviously expired reset links where
-    practical'. Returns None if the token_hash doesn't exist at all
+    practical'. Returns None if the account is inactive/deleted or the token_hash doesn't exist at all
     (should not happen for a job this service itself just enqueued,
     but handled the same as any other pre-identity lookup miss)."""
     async with pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute("SELECT set_config('app.current_reset_token_hash', $1, true)", token_hash)
             row = await conn.fetchrow(
-                "SELECT used_at, expires_at FROM password_reset_tokens WHERE token_hash = $1",
+                "SELECT used_at, expires_at FROM password_reset_tokens WHERE token_hash = $1 "
+                "AND password_reset_account_eligible(user_id)",
                 token_hash,
             )
     return dict(row) if row is not None else None

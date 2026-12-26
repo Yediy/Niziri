@@ -4,6 +4,7 @@ import { Text } from "react-native";
 
 import { Button } from "@/components/button";
 import { ErrorState } from "@/components/error-state";
+import { OnboardingErasure } from "@/components/onboarding-erasure";
 import { Screen } from "@/components/screen";
 import { TagInput } from "@/components/tag-input";
 import { useOnboardingForm } from "@/profile/onboarding-form-context";
@@ -52,6 +53,7 @@ export default function OnboardingConstraints() {
 
       <Button label="Finish" onPress={handleFinish} loading={updateProfile.isPending} />
       {updateProfile.isError ? <ErrorState error={updateProfile.error} onRetry={handleFinish} /> : null}
+      <OnboardingErasure />
     </Screen>
   );
 }

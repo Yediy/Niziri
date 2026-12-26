@@ -116,6 +116,11 @@ export function validateReleaseReadiness({
     validateHttpsUrl(env, name, errors);
   }
 
+  if (env.EXPO_PUBLIC_PRIVATE_PHOTO_ERASURE_ENABLED === "true" ||
+      easConfig?.build?.production?.env?.EXPO_PUBLIC_PRIVATE_PHOTO_ERASURE_ENABLED === "true") {
+    errors.push("Private photo-account erasure must not be shipped as a public release feature.");
+  }
+
   if (env.EXPO_PUBLIC_REVENUECAT_ENABLED !== "true") {
     errors.push("EXPO_PUBLIC_REVENUECAT_ENABLED must be true for the subscription-enabled production release.");
   }

@@ -7,6 +7,7 @@ export type RequestOptions = {
   method?: "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
   body?: unknown;
   headers?: Record<string, string>;
+  redirect?: "error";
   /** Internal use by the refresh coordinator -- never set by a route
    * component directly. */
   signal?: AbortSignal;
@@ -42,6 +43,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       },
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       signal: controller.signal,
+      ...(options.redirect ? { redirect: options.redirect } : {}),
     });
   } catch (err) {
     const aborted = err instanceof Error && err.name === "AbortError";

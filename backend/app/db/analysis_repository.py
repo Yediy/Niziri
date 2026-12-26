@@ -205,21 +205,24 @@ async def record_ephemeral_image_reference(
     image_object_key: str,
     image_expires_at,
 ) -> None:
-    """Persists the image reference WITHOUT touching status -- used
-    only by AnalysisSubmissionService's failure-window-B compensation
-    (Part V, this pass), when the atomic mark_queued()+enqueue()
-    transaction that would normally set these same columns failed to
-    commit. A direct, independent write so the cleanup sweeper
-    (find_overdue_ephemeral_images(), driven purely by
-    image_expires_at) can still recover the orphaned object later,
-    even though the request itself never reached QUEUED."""
+    """Commit the storage reference while still RECEIVED, before any PUT."""
     async with pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute("SELECT set_config('app.current_user_id', $1, true)", str(user_id))
-            await conn.execute(
-                "UPDATE analysis_requests SET image_object_key = $2, image_expires_at = $3 WHERE id = $1",
-                analysis_request_id, image_object_key, image_expires_at,
+            active = await conn.fetchval(
+                "SELECT is_active AND deleted_at IS NULL FROM users WHERE id = $1 FOR SHARE",
+                user_id,
             )
+            if not active:
+                raise RuntimeError("Account disabled; refusing image upload")
+            written = await conn.fetchval(
+                """UPDATE analysis_requests SET image_object_key = $2, image_expires_at = $3
+                   WHERE id = $1 AND user_id = $4 AND status = 'RECEIVED'
+                     AND image_object_key IS NULL RETURNING id""",
+                analysis_request_id, image_object_key, image_expires_at, user_id,
+            )
+            if written != analysis_request_id:
+                raise RuntimeError("Image reference did not commit; refusing upload")
 
 
 async def mark_processing(
@@ -539,6 +542,7 @@ async def commit_analysis_result(
     product_recommendations: List[Dict[str, Any]],
     usage_reservation_id: UUID,
     processing_claim_token: Optional[UUID] = None,
+    require_active_account: bool = False,
 ) -> None:
     """Part VI, Phase 30's required atomic commit. See module docstring.
 
@@ -558,6 +562,13 @@ async def commit_analysis_result(
     async with pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute("SELECT set_config('app.current_user_id', $1, true)", str(user_id))
+            if require_active_account:
+                active = await conn.fetchval(
+                    "SELECT is_active AND deleted_at IS NULL FROM users WHERE id = $1 FOR SHARE",
+                    user_id,
+                )
+                if not active:
+                    raise AnalysisResultCommitFencedError(str(analysis_request_id))
 
             # Same asymmetric predicate as mark_failed(): a NULL column
             # (no token was ever installed for this request -- e.g. a

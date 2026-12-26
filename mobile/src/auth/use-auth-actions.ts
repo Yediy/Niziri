@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 
+import type { SignupAcknowledgments } from "@/api/types";
 import { forgotPassword, resetPassword } from "@/api/auth-api";
 
 import { useSession } from "./session-context";
@@ -18,7 +19,8 @@ export function useSignInMutation() {
 export function useSignUpMutation() {
   const { signUp } = useSession();
   return useMutation({
-    mutationFn: (input: { email: string; password: string }) => signUp(input.email, input.password),
+    mutationFn: (input: { email: string; password: string; acknowledgments?: SignupAcknowledgments }) =>
+      signUp(input.email, input.password, input.acknowledgments),
   });
 }
 

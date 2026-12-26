@@ -103,7 +103,7 @@ class RevenueCatEntitlementService(EntitlementService):
         return self._free_allowance
 
 
-def build_entitlement_service(pool: asyncpg.Pool) -> EntitlementService:
+def build_entitlement_service(pool: asyncpg.Pool, *, worker_settings=None) -> EntitlementService:
     """Composition-root factory (used by app/main.py, app/api/v2/
     analyses.py, app/workers/analysis_worker.py): every real caller
     asks for "the current EntitlementService" through this one
@@ -116,7 +116,10 @@ def build_entitlement_service(pool: asyncpg.Pool) -> EntitlementService:
     touch" section). Defaults to FreeTierEntitlementService, so an
     unconfigured deployment's behavior is byte-for-byte unchanged from
     before this pass."""
-    from app.config import settings
+    if worker_settings is None:
+        from app.config import settings
+    else:
+        settings = worker_settings
 
     if not settings.revenuecat_billing_enabled:
         return FreeTierEntitlementService(monthly_allowance=settings.revenuecat_free_tier_allowance)

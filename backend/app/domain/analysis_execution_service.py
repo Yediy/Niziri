@@ -114,6 +114,10 @@ class ExecutionOutcome:
     already_completed: bool
 
 
+class AnalysisProcessingNotAuthorizedError(Exception):
+    """Private worker admission denied after account disable or consent loss."""
+
+
 class AnalysisExecutionService:
     def __init__(
         self,
@@ -127,6 +131,8 @@ class AnalysisExecutionService:
         safety_engine: SafetyEngine,
         image_store: EphemeralAnalysisImageStore,
         cv_executor: Optional[Executor] = None,
+        require_private_photo_consent: bool = False,
+        private_photo_dsn: Optional[str] = None,
     ):
         self._pool = pool
         self._pipeline = pipeline
@@ -136,6 +142,8 @@ class AnalysisExecutionService:
         self._product_matching_service = product_matching_service
         self._safety_engine = safety_engine
         self._image_store = image_store
+        self._require_private_photo_consent = require_private_photo_consent
+        self._private_photo_dsn = private_photo_dsn
         # Dedicated, single-thread, owned by this one worker process's
         # AnalysisExecutionService instance for its entire lifetime --
         # deliberately not the default asyncio.to_thread pool (which
@@ -169,6 +177,17 @@ class AnalysisExecutionService:
             self._cv_executor.shutdown(wait=True)
 
     async def execute(
+        self, user_id: UUID, analysis_request_id: UUID,
+        claim_token: Optional[UUID] = None, job_id: Optional[UUID] = None,
+    ) -> ExecutionOutcome:
+        if self._private_photo_dsn:
+            from app.db.private_photo_gate import private_photo_operation
+
+            async with private_photo_operation(self._private_photo_dsn, user_id):
+                return await self._execute(user_id, analysis_request_id, claim_token, job_id)
+        return await self._execute(user_id, analysis_request_id, claim_token, job_id)
+
+    async def _execute(
         self, user_id: UUID, analysis_request_id: UUID,
         claim_token: Optional[UUID] = None, job_id: Optional[UUID] = None,
     ) -> ExecutionOutcome:
@@ -234,6 +253,14 @@ class AnalysisExecutionService:
             # completely unaffected by this one failing to install.
             raise AnalysisExecutionLeaseLostError(str(analysis_request_id))
 
+        if self._require_private_photo_consent:
+            from app.db.consent_repository import can_start_private_photo_processing
+
+            if not await can_start_private_photo_processing(self._pool, user_id):
+                # The claim is already fenced; the normal terminal-failure
+                # handler now drops this job and confirms raw image deletion.
+                raise AnalysisProcessingNotAuthorizedError()
+
         try:
             image_bytes = await self._image_store.retrieve(req["image_object_key"])
         except Exception as e:
@@ -272,6 +299,7 @@ class AnalysisExecutionService:
                 product_recommendations=result.product_recommendations,
                 usage_reservation_id=req["usage_reservation_id"],
                 processing_claim_token=claim_token,
+                require_active_account=self._require_private_photo_consent,
             )
         except analysis_repository.AnalysisResultCommitFencedError as e:
             raise AnalysisExecutionLeaseLostError(str(analysis_request_id)) from e

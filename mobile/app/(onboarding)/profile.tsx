@@ -4,6 +4,7 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { Button } from "@/components/button";
 import { CheckboxRow } from "@/components/checkbox-row";
+import { OnboardingErasure } from "@/components/onboarding-erasure";
 import { Screen } from "@/components/screen";
 import { useOnboardingForm } from "@/profile/onboarding-form-context";
 import { useTheme } from "@/theme/theme-provider";
@@ -61,6 +62,7 @@ export default function OnboardingProfile() {
       />
 
       <Button label="Continue" onPress={() => router.push("/(onboarding)/goals")} />
+      <OnboardingErasure />
     </Screen>
   );
 }

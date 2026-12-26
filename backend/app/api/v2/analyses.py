@@ -13,7 +13,9 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
 from app.config import settings
@@ -39,7 +41,33 @@ from app.queue.postgres_queue import PostgresJobQueue
 from app.storage.ephemeral_image_store import EphemeralAnalysisImageStore
 from app.storage.r2 import CloudflareR2ObjectStorage
 
-router = APIRouter(prefix="/api/v2/analyses", tags=["analyses"])
+class PhotoPayloadSafeRoute(APIRoute):
+    """Never echo the untrusted photo body in Pydantic validation errors.
+
+    FastAPI's default detail can include input (even the whole request
+    body if a required field is missing). Keep the ordinary GET error
+    contract intact; only photo submission needs this extra filter.
+    """
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def safe_handler(request: Request):
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                if request.method == "POST":
+                    raise HTTPException(
+                        status_code=422, detail="Invalid image submission or request identifier."
+                    ) from None
+                raise
+
+        return safe_handler
+
+
+router = APIRouter(
+    prefix="/api/v2/analyses", tags=["analyses"], route_class=PhotoPayloadSafeRoute
+)
 
 
 def _build_submission_service() -> AnalysisSubmissionService:
@@ -51,6 +79,8 @@ def _build_submission_service() -> AnalysisSubmissionService:
     app/storage/r2.py) -- so a disabled deployment never needs R2
     credentials configured at all; AnalysisSubmissionService.submit()
     itself is what actually refuses to proceed while the flag is off."""
+    from app.db.consent_repository import PRIVATE_PHOTO_POLICY_VERSION
+
     pool = get_db_pool()
     object_storage = CloudflareR2ObjectStorage(
         account_id=settings.r2_account_id or "",
@@ -65,6 +95,7 @@ def _build_submission_service() -> AnalysisSubmissionService:
         image_store=EphemeralAnalysisImageStore(object_storage),
         job_queue=PostgresJobQueue(pool),
         async_image_storage_enabled=settings.async_image_storage_enabled,
+        required_policy_version=PRIVATE_PHOTO_POLICY_VERSION if settings.private_photo_beta else None,
     )
 
 
@@ -105,11 +136,22 @@ async def submit_analysis(
         # assigned to nobody's row.
         raise HTTPException(status_code=500, detail="Unable to resolve account placement.")
 
-    try:
-        result = await service.submit(
+    from app.db.private_photo_gate import PhotoOperationBusy, private_photo_operation
+
+    async def submit():
+        return await service.submit(
             user_uuid, request.request_id, request.image_base64,
             region=placement.home_region, cell_id=placement.cell_id,
         )
+
+    try:
+        if settings.private_photo_beta:
+            async with private_photo_operation(settings.database_url, user_uuid):
+                result = await submit()
+        else:
+            result = await submit()
+    except PhotoOperationBusy:
+        raise HTTPException(status_code=409, detail="Another photo operation is in progress. Please retry.")
     except AsyncImageStorageDisabledError:
         raise HTTPException(status_code=503, detail="Async analysis submission is not enabled.")
     except ConsentRequiredError as e:
