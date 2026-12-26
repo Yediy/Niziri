@@ -1,8 +1,10 @@
 import { useRouter } from "expo-router";
 import React from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Linking, Platform, StyleSheet, Text, View } from "react-native";
 
 import { Button } from "@/components/button";
+import { ErasureStatusCard } from "@/components/erasure-status";
+import { ACCOUNT_DELETION_URL, PRIVATE_PHOTO_ERASURE_ENABLED } from "@/constants/config";
 import { Screen } from "@/components/screen";
 import { useTheme } from "@/theme/theme-provider";
 
@@ -10,8 +12,10 @@ export default function Welcome() {
   const theme = useTheme();
   const router = useRouter();
 
+  const privateErasure = PRIVATE_PHOTO_ERASURE_ENABLED &&
+    (Platform.OS === "ios" || Platform.OS === "android");
   return (
-    <Screen scroll={false}>
+    <Screen scroll={privateErasure}>
       <View style={styles.spacer} />
       <View style={styles.copy}>
         <Text style={[theme.typography.displayLarge, { color: theme.colors.foreground }]}>
@@ -26,6 +30,8 @@ export default function Welcome() {
         <Button label="Create account" onPress={() => router.push("/(public)/sign-up")} />
         <Button label="Sign in" onPress={() => router.push("/(public)/sign-in")} variant="secondary" />
       </View>
+      {privateErasure ? <ErasureStatusCard /> : null}
+      {privateErasure ? <Button label="Account or photo deletion help" variant="secondary" onPress={() => Linking.openURL(ACCOUNT_DELETION_URL)} /> : null}
     </Screen>
   );
 }

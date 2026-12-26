@@ -388,3 +388,32 @@ def test_production_rejects_excessive_max_response_seconds():
 def test_production_accepts_default_timing_jitter_range():
     settings = Settings(_env_file=None, **_SAFE_PROD_KWARGS)
     assert 0 <= settings.password_reset_forgot_min_response_seconds <= settings.password_reset_forgot_max_response_seconds
+
+
+def test_current_account_policy_is_opt_in_and_accepts_only_account_only_profile():
+    legacy = Settings(_env_file=None, **_SAFE_PROD_KWARGS)
+    assert legacy.require_current_account_policy is False
+    candidate = Settings(
+        _env_file=None, **_SAFE_PROD_KWARGS, require_current_account_policy=True, account_only_beta=True,
+    )
+    assert candidate.require_current_account_policy
+    assert not candidate.private_photo_beta
+    assert not candidate.async_image_storage_enabled
+    assert not candidate.revenuecat_billing_enabled
+
+
+@pytest.mark.parametrize("override", [
+    {"account_only_beta": False},
+    {"async_image_storage_enabled": True},
+    {"revenuecat_billing_enabled": True},
+    {"private_photo_beta": True},
+])
+def test_current_account_policy_refuses_conflicting_configuration(override):
+    args = {
+        **_SAFE_PROD_KWARGS,
+        "require_current_account_policy": True,
+        "account_only_beta": True,
+        **override,
+    }
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, **args)

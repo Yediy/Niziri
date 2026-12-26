@@ -21,10 +21,9 @@ class CaptureQualityFailedError(Exception):
 
     def __init__(self, capture_assessment):
         self.capture_assessment = capture_assessment
-        super().__init__(
-            f"Capture quality FAILED (overall_quality={capture_assessment.overall_quality:.2f}, "
-            f"reasons={capture_assessment.failure_reasons})"
-        )
+        # Keep retained user-facing assessment on the typed attribute,
+        # not in free-text errors that can reach infrastructure logs.
+        super().__init__("Capture quality failed")
 
 
 class FacialAnalysisPipeline:
@@ -52,11 +51,9 @@ class FacialAnalysisPipeline:
             image_bgr, detection, capture_assessment
         )
 
-        logger.info(
-            f"Analysis complete: status={capture_assessment.quality_status.value}, "
-            f"overall_quality={capture_assessment.overall_quality:.2f}, "
-            f"yaw={capture_assessment.yaw:.1f} pitch={capture_assessment.pitch:.1f} roll={capture_assessment.roll:.1f}"
-        )
+        # Diagnostic outcome only; per-person scores and geometry live
+        # in account-scoped results, not operational logs.
+        logger.info("Analysis complete: status=%s", capture_assessment.quality_status.value)
 
         return {
             "metric_results": metric_results,
@@ -102,7 +99,8 @@ class FacialAnalysisPipeline:
             if orientation in rotations:
                 image_bgr = cv2.rotate(image_bgr, rotations[orientation])
 
-        except Exception as e:
-            logger.debug(f"EXIF orientation correction skipped: {e}")
+        except Exception:
+            # Parser exceptions may contain attacker-controlled metadata.
+            logger.debug("EXIF orientation correction skipped")
 
         return image_bgr

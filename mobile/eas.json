@@ -11,11 +11,41 @@
     },
     "preview": {
       "distribution": "internal",
-      "environment": "preview"
+      "environment": "preview",
+      "android": {
+        "buildType": "apk",
+        "image": "latest"
+      },
+      "env": {
+        "EXPO_PUBLIC_PRIVACY_POLICY_URL": "https://niziri.com/privacy",
+        "EXPO_PUBLIC_TERMS_URL": "https://niziri.com/terms",
+        "EXPO_PUBLIC_SUPPORT_URL": "https://niziri.com/contact",
+        "EXPO_PUBLIC_ACCOUNT_DELETION_URL": "https://niziri.com/account-deletion",
+        "EXPO_PUBLIC_REVENUECAT_ENABLED": "false",
+        "EXPO_PUBLIC_PHOTO_ANALYSIS_ENABLED": "false",
+        "EXPO_PUBLIC_PRIVATE_PHOTO_ERASURE_ENABLED": "false",
+        "EXPO_PUBLIC_API_BASE_URL": "https://beta-api-staging.up.railway.app",
+        "NIZIRI_ANDROID_ACCOUNT_ONLY_BUILD": "1"
+      }
     },
     "production": {
       "autoIncrement": true,
-      "environment": "production"
+      "environment": "production",
+      "env": {
+        "EXPO_PUBLIC_PRIVATE_PHOTO_ERASURE_ENABLED": "false"
+      }
+    },
+    "play-closed": {
+      "extends": "preview",
+      "distribution": "store",
+      "environment": "preview",
+      "autoIncrement": true,
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "env": {
+        "NIZIRI_ANDROID_ACCOUNT_ONLY_BUILD": "1"
+      }
     }
   }
 }

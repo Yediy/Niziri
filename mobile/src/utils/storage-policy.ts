@@ -8,6 +8,10 @@
  * ALLOWED:
  *  - Auth credentials (access token, refresh token) -> expo-secure-store,
  *    exclusively through src/auth/secure-store-adapter.ts.
+ *  - Private QA erasure receipt + account ID + API origin -> device-only
+ *    SecureStore record; no receipt in URLs, query cache, logs, or UI.
+ *    Keep it across logout/restart only until the user has verified
+ *    completion (or explicitly removes local status tracking).
  *  - Non-sensitive UI preferences (e.g. "has seen welcome screen") ->
  *    a plain local store (AsyncStorage or similar) would be fine for
  *    these, but this pass introduces none -- there is nothing yet

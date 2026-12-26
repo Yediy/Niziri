@@ -1,14 +1,16 @@
 import base64
 import logging
+from hmac import compare_digest
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import List, Literal
 
 from asyncpg.exceptions import UniqueViolationError
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, EmailStr, Field, StrictBool, field_validator
 from redis.exceptions import RedisError
 
 from app.api.v2.analyses import router as analyses_v2_router
@@ -60,7 +62,14 @@ async def lifespan(app: FastAPI):
     when RevenueCat billing is actually enabled -- an unconfigured
     deployment has no REVENUECAT_BILLING_DATABASE_URL to connect with,
     and doesn't need one."""
-    await init_db_pool()
+    pool = await init_db_pool()
+    if settings.photo_erasure_journal_url:
+        from app.domain.photo_erasure_journal import get_journal
+        try:
+            await get_journal(settings).assert_available(pool, strict=True)
+        except Exception:
+            await close_db_pool()
+            raise
     await init_redis()
     if settings.revenuecat_billing_enabled:
         from app.db.connection import init_billing_db_pool
@@ -84,6 +93,48 @@ app = FastAPI(
     openapi_url="/openapi.json" if settings.enable_docs else None,
     lifespan=lifespan,
 )
+
+@app.middleware("http")
+async def block_beta_face_uploads(request: Request, call_next):
+    path = request.url.path.rstrip("/")
+    if settings.private_photo_beta:
+        # Only the trusted same-origin gateway may call this service.
+        # The gateway must strip client-supplied copies of this header.
+        if request.method != "GET" or path not in {"/health/live", "/health/ready"}:
+            token = settings.private_photo_gateway_token
+            provided = request.headers.get("X-Niziri-Private-Gateway", "")
+            if token is None or not compare_digest(
+                provided.encode(), token.get_secret_value().encode()
+            ):
+                return JSONResponse(status_code=404, content={"detail": "Not found"})
+        # Legacy synchronous analysis bypasses the private queue and R2 controls.
+        # Account-only relational deletion cannot erase pending R2 objects.
+        if (request.method, path) in {("POST", "/analyze"), ("DELETE", "/me")}:
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
+
+    # Independent restore lock/unsafe-account check on every private request.
+    # A journal write whose app DB commit was lost conservatively stops traffic.
+    if settings.photo_erasure_journal_url and path != "/health/live":
+        from app.db.connection import get_db_pool
+        from app.domain.photo_erasure_journal import JournalUnavailable, get_journal
+        try:
+            await get_journal(settings).assert_available(get_db_pool())
+        except JournalUnavailable:
+            return JSONResponse(status_code=503, content={"detail": "Photo account service temporarily unavailable"})
+    # Gate both submission routes before body parsing. The async image
+    # storage flag alone does not disable the older synchronous route.
+    # The opt-in account policy mode also blocks both independently of
+    # account_only_beta, as defense in depth against configuration drift.
+    if (
+        (settings.account_only_beta or settings.require_current_account_policy)
+        and request.method == "POST"
+        and path in {"/analyze", "/api/v2/analyses"}
+    ):
+        return JSONResponse(
+            status_code=503, content={"detail": "Face scans are unavailable in this beta."}
+        )
+    return await call_next(request)
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -275,6 +326,9 @@ async def analyze(request: AnalyzeRequest, user_id: str = Depends(rate_limit_by_
 
 
 class SignupRequest(BaseModel):
+    age_18_or_older: StrictBool = False
+    accepted_terms_version: str | None = Field(default=None, max_length=32)
+    acknowledged_privacy_version: str | None = Field(default=None, max_length=32)
     email: EmailStr
     password: str = Field(min_length=8, max_length=72)
 
@@ -291,6 +345,12 @@ async def signup(request: SignupRequest, _rl: None = Depends(rate_limit_by_ip(AU
     WITH CHECK already passed -- a server-generated id could never be
     known in advance to pre-satisfy it.
     """
+    enforce_account_policy = settings.private_photo_beta or settings.require_current_account_policy
+    if enforce_account_policy:
+        if not request.age_18_or_older:
+            raise HTTPException(status_code=422, detail="Confirm that you are 18 or older.")
+        if (request.accepted_terms_version, request.acknowledged_privacy_version) != ("2.0", "2.0"):
+            raise HTTPException(status_code=422, detail="Review the current Terms and Privacy Notice.")
     from app.db.connection import get_db_pool
     new_id = uuid.uuid4()
     password_hash = hash_password(request.password)
@@ -299,12 +359,23 @@ async def signup(request: SignupRequest, _rl: None = Depends(rate_limit_by_ip(AU
         async with pool.acquire() as conn:
             async with conn.transaction():
                 await conn.execute("SELECT set_config('app.current_user_id', $1, true)", str(new_id))
-                row = await conn.fetchrow(
-                    "INSERT INTO users (id, email, password_hash) VALUES ($1, $2, $3) RETURNING id, email, created_at",
-                    new_id,
-                    request.email,
-                    password_hash,
-                )
+                if enforce_account_policy:
+                    row = await conn.fetchrow(
+                        """
+                        INSERT INTO users (id, email, password_hash, accepted_terms_version,
+                                           acknowledged_privacy_version, signup_acknowledged_at)
+                        VALUES ($1, $2, $3, $4, $5, now()) RETURNING id, email, created_at
+                        """,
+                        new_id, request.email, password_hash,
+                        request.accepted_terms_version, request.acknowledged_privacy_version,
+                    )
+                else:
+                    row = await conn.fetchrow(
+                        "INSERT INTO users (id, email, password_hash) VALUES ($1, $2, $3) RETURNING id, email, created_at",
+                        new_id,
+                        request.email,
+                        password_hash,
+                    )
     except UniqueViolationError:
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
     return {"id": str(row["id"]), "email": row["email"], "created_at": row["created_at"].isoformat()}
@@ -357,6 +428,12 @@ async def login(request: LoginRequest, _rl: None = Depends(rate_limit_by_ip(AUTH
     async with pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute("SELECT set_config('app.current_user_id', $1, true)", str(user["id"]))
+            if settings.private_photo_beta:
+                active = await conn.fetchval(
+                    "SELECT is_active AND deleted_at IS NULL FROM users WHERE id=$1 FOR SHARE", user["id"],
+                )
+                if not active:
+                    raise HTTPException(status_code=401, detail="Invalid email or password")
             await conn.execute(
                 "INSERT INTO refresh_tokens (user_id, family_id, token_hash, expires_at) VALUES ($1, $2, $3, $4)",
                 user["id"], family_id, refresh_hash, expires_at,
@@ -400,6 +477,17 @@ async def refresh(request: RefreshRequest, _rl: None = Depends(rate_limit_by_ip(
     async with pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute("SELECT set_config('app.current_token_hash', $1, true)", token_hash)
+            if settings.private_photo_beta:
+                owner = await conn.fetchval("SELECT user_id FROM refresh_tokens WHERE token_hash=$1", token_hash)
+                if owner is None:
+                    raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
+                await conn.execute("SELECT set_config('app.current_user_id', $1, true)", str(owner))
+                # Same account-before-token lock order as erasure intake.
+                active = await conn.fetchval(
+                    "SELECT is_active AND deleted_at IS NULL FROM users WHERE id=$1 FOR SHARE", owner,
+                )
+                if not active:
+                    raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
             row = await conn.fetchrow(
                 """
                 UPDATE refresh_tokens
@@ -675,36 +763,109 @@ async def logout_all(user_id: str = Depends(rate_limit_by_user(GENERAL_POLICY)))
     return {"detail": "Logged out of all sessions"}
 
 
+def _account_only_beta_erasure_available() -> bool:
+    return (
+        settings.environment.lower() == "staging"
+        and settings.account_only_beta
+        and not settings.async_image_storage_enabled
+        and not settings.revenuecat_billing_enabled
+    )
+
+
+@app.get("/beta/account-deletion", include_in_schema=False)
+async def beta_account_deletion_page():
+    if not _account_only_beta_erasure_available():
+        raise HTTPException(status_code=404, detail="Not found")
+    from app.beta_account_deletion_page import deletion_page
+
+    return deletion_page()
+
+
+class PhotoErasureRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=72)
+    receipt: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{43}$")
+
+
+@app.post("/me/erasure", status_code=202, include_in_schema=False)
+async def photo_erasure_request(
+    request: PhotoErasureRequest, response: Response,
+    user_id: str = Depends(rate_limit_by_user(AUTH_POLICY)),
+):
+    if not (settings.private_photo_beta and settings.private_photo_erasure_intake_enabled):
+        raise HTTPException(status_code=404, detail="Not found")
+    from app.db.connection import get_db_pool
+    from app.domain.photo_erasure_intake import ErasureReauthenticationFailed, accept_erasure_intent
+
+    from app.domain.photo_erasure_journal import JournalUnavailable, get_journal
+    try:
+        receipt = await accept_erasure_intent(
+            get_db_pool(), uuid.UUID(user_id), request.password, request.receipt,
+            journal=get_journal(settings),
+        )
+    except JournalUnavailable:
+        raise HTTPException(status_code=503, detail="Erasure request could not be confirmed; please contact support.") from None
+    except ErasureReauthenticationFailed:
+        raise HTTPException(status_code=403, detail="Authentication confirmation failed") from None
+    except UniqueViolationError:
+        raise HTTPException(status_code=409, detail="Erasure request could not be accepted with this receipt.") from None
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"status": "pending", "receipt": receipt}
+
+
+@app.get("/me/erasure", include_in_schema=False)
+async def photo_erasure_status(
+    response: Response, receipt: str = Header(default="", alias="X-Niziri-Erasure-Receipt"),
+    _rl: None = Depends(rate_limit_by_ip(AUTH_POLICY)),
+):
+    if not (settings.private_photo_beta and settings.private_photo_erasure_intake_enabled):
+        raise HTTPException(status_code=404, detail="Not found")
+    from app.db.connection import get_db_pool
+    from app.domain.photo_erasure_intake import get_erasure_status
+
+    status = await get_erasure_status(get_db_pool(), receipt)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"status": status}
+
+
 @app.delete("/me")
 async def delete_account(user_id: str = Depends(rate_limit_by_user(GENERAL_POLICY))):
-    """
-    Soft-deletes the authenticated user's own account. The primary
-    invalidation guarantee is the `is_active`/`deleted_at` check in
-    get_current_user, which reads Postgres directly on every request --
-    it does not depend on any Redis TTL. Refresh tokens are also
-    revoked and the Redis family/user markers are set as defense in
-    depth, but a stale/expired Redis key can never leave a deleted
-    account's existing access tokens usable, unlike the reverse.
+    """Erase one's own account in the isolated account-only beta.
 
-    Both tables' RLS policies key off the same app.current_user_id GUC,
-    so one set_config() at the top of one explicit transaction covers
-    both statements.
+    The photo/billing-capable build retains its existing behavior while
+    its separate cross-system retention and erasure flow is designed.
+    No uploader, billing workflow or existing data is migrated by this change.
     """
+    from asyncpg import ForeignKeyViolationError
     from app.db.connection import get_db_pool
+
     pool = get_db_pool()
     user_uuid = uuid.UUID(user_id)
+    erase_beta_account = _account_only_beta_erasure_available()
 
-    async with pool.acquire() as conn:
-        async with conn.transaction():
-            await conn.execute("SELECT set_config('app.current_user_id', $1, true)", user_id)
-            await conn.execute(
-                "UPDATE users SET is_active = false, deleted_at = now() WHERE id = $1",
-                user_uuid,
-            )
-            await conn.execute(
-                "UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
-                user_uuid,
-            )
+    try:
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                await conn.execute("SELECT set_config('app.current_user_id', $1, true)", user_id)
+                if erase_beta_account:
+                    erased = await conn.fetchval("SELECT public.erase_account_beta_self()")
+                    if not erased:
+                        raise HTTPException(status_code=401, detail="Account unavailable")
+                else:
+                    await conn.execute(
+                        "UPDATE users SET is_active = false, deleted_at = now() WHERE id = $1",
+                        user_uuid,
+                    )
+                    await conn.execute(
+                        "UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+                        user_uuid,
+                    )
+    except ForeignKeyViolationError:
+        raise HTTPException(
+            status_code=409,
+            detail="Account deletion could not be completed. Contact Niziri support.",
+        ) from None
 
     try:
         r = get_redis()
@@ -778,6 +939,7 @@ async def update_profile_route(request: ProfileUpdateRequest, user_id: str = Dep
 
 
 class ConsentGrantRequest(BaseModel):
+    age_18_or_older: StrictBool = False
     consent_type: str = "facial_analysis"
     policy_version: str
     purpose: str
@@ -789,7 +951,12 @@ class ConsentGrantRequest(BaseModel):
 @app.post("/consent")
 async def grant_consent(request: ConsentGrantRequest, user_id: str = Depends(rate_limit_by_user(GENERAL_POLICY))):
     from app.db.connection import get_db_pool
-    from app.db.consent_repository import record_consent
+    from app.db.consent_repository import PRIVATE_PHOTO_POLICY_VERSION, REQUIRED_CONSENT_TYPE, record_consent
+    if settings.private_photo_beta and request.consent_type == REQUIRED_CONSENT_TYPE:
+        if not request.age_18_or_older:
+            raise HTTPException(status_code=422, detail="Confirm that you are 18 or older.")
+        if request.policy_version != PRIVATE_PHOTO_POLICY_VERSION:
+            raise HTTPException(status_code=409, detail="Review and accept the current facial analysis consent.")
     result = await record_consent(
         get_db_pool(), uuid.UUID(user_id), request.consent_type, request.policy_version,
         request.purpose, request.jurisdiction, request.app_version, request.platform,
@@ -804,8 +971,11 @@ class ConsentWithdrawRequest(BaseModel):
 @app.post("/consent/withdraw")
 async def withdraw_consent_route(request: ConsentWithdrawRequest, user_id: str = Depends(rate_limit_by_user(GENERAL_POLICY))):
     from app.db.connection import get_db_pool
-    from app.db.consent_repository import withdraw_consent
-    withdrew = await withdraw_consent(get_db_pool(), uuid.UUID(user_id), request.consent_type)
+    from app.db.consent_repository import REQUIRED_CONSENT_TYPE, withdraw_all_active_grants, withdraw_consent
+    withdraw = (withdraw_all_active_grants
+                if settings.private_photo_beta and request.consent_type == REQUIRED_CONSENT_TYPE
+                else withdraw_consent)
+    withdrew = await withdraw(get_db_pool(), uuid.UUID(user_id), request.consent_type)
     if not withdrew:
         raise HTTPException(status_code=404, detail="No active consent of this type to withdraw")
     return {"detail": "Consent withdrawn"}
@@ -827,13 +997,17 @@ async def get_consent_status(user_id: str = Depends(rate_limit_by_user(GENERAL_P
     from app.db.consent_repository import (
         REQUIRED_CONSENT_TYPE,
         REQUIRED_POLICY_VERSION,
+        PRIVATE_PHOTO_POLICY_VERSION,
         has_valid_consent,
     )
+    version = PRIVATE_PHOTO_POLICY_VERSION if settings.private_photo_beta else REQUIRED_POLICY_VERSION
     valid = await has_valid_consent(
-        get_db_pool(), uuid.UUID(user_id), REQUIRED_CONSENT_TYPE, REQUIRED_POLICY_VERSION,
+        get_db_pool(), uuid.UUID(user_id), REQUIRED_CONSENT_TYPE, version,
     )
     return {
         "consent_type": REQUIRED_CONSENT_TYPE,
-        "required_policy_version": REQUIRED_POLICY_VERSION,
+        "required_policy_version": version,
         "has_valid_consent": valid,
+        **({"photo_account_erasure_available": bool(settings.private_photo_erasure_intake_enabled
+                 and settings.photo_erasure_journal_url)} if settings.private_photo_beta else {}),
     }
