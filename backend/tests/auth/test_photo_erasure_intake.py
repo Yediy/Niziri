@@ -86,8 +86,10 @@ async def test_private_erasure_intake_revokes_and_never_claims_completion(client
 @pytest.mark.asyncio
 async def test_private_cleanup_retry_and_erasure_are_fenced(client, db_pool, app_db_pool, private_headers):
     from datetime import datetime, timedelta, timezone
+    from secrets import token_hex
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
+    from urllib.parse import quote, urlsplit, urlunsplit
 
     import asyncpg
 
@@ -129,8 +131,19 @@ async def test_private_cleanup_retry_and_erasure_are_fenced(client, db_pool, app
         account_a,
     )
     worker = f"niz_test_eraser_{uuid4().hex}"
-    worker_dsn = APP_DATABASE_URL.replace("skincare_app:skincare_app_dev_only", worker)
-    await db_pool.execute(f"CREATE ROLE {worker} LOGIN IN ROLE skincare_photo_eraser")
+    # Hosted Postgres requires password authentication even for disposable
+    # roles. Generate a test-only password and preserve the DSN's host,
+    # database and options rather than string-replacing the app credentials.
+    worker_password = token_hex(32)
+    app_dsn = urlsplit(APP_DATABASE_URL)
+    host = app_dsn.netloc.rsplit("@", 1)[-1]
+    worker_dsn = urlunsplit(app_dsn._replace(
+        netloc=f"{quote(worker, safe='')}:{quote(worker_password, safe='')}@{host}",
+    ))
+    # Both role and password contain only safe identifier/hex characters.
+    await db_pool.execute(
+        f"CREATE ROLE {worker} LOGIN IN ROLE skincare_photo_eraser PASSWORD '{worker_password}'"
+    )
     try:
         with pytest.raises(asyncpg.InsufficientPrivilegeError):
             await app_db_pool.fetchval("SELECT public.finalize_photo_erasure($1)", account_a)

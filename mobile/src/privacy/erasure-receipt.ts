@@ -1,7 +1,8 @@
 import { getRandomBytesAsync } from "expo-crypto";
 import type { SecureStoreAdapter } from "@/auth/secure-store-adapter";
 
-const KEY = "privacy.erasure_receipt_v1";
+// Stable storage label, not the randomly generated receipt credential.
+const ERASURE_RECEIPT_STORAGE_LABEL = "privacy.erasure_receipt_v1";
 const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const receiptPattern = /^[A-Za-z0-9_-]{43}$/;
 
@@ -38,7 +39,7 @@ export function createErasureReceiptStorage(adapter: SecureStoreAdapter, origin:
   return {
     get(): Promise<SavedReceipt | null> {
       return serialize(async () => {
-      const raw = await adapter.getItem(KEY);
+      const raw = await adapter.getItem(ERASURE_RECEIPT_STORAGE_LABEL);
       if (raw === null) return null;
       const parsed = JSON.parse(raw);
       if (parsed?.origin !== origin || typeof parsed.ownerId !== "string" ||
@@ -55,11 +56,11 @@ export function createErasureReceiptStorage(adapter: SecureStoreAdapter, origin:
         if (!value.ownerId || !receiptPattern.test(value.receipt)) {
           throw new Error("Invalid deletion tracking record");
         }
-        await adapter.setItem(KEY, JSON.stringify({ origin, ...value }));
+        await adapter.setItem(ERASURE_RECEIPT_STORAGE_LABEL, JSON.stringify({ origin, ...value }));
       });
     },
     clear(): Promise<void> {
-      return serialize(() => adapter.deleteItem(KEY));
+      return serialize(() => adapter.deleteItem(ERASURE_RECEIPT_STORAGE_LABEL));
     },
   };
 }
