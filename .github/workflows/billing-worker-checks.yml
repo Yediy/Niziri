@@ -1,0 +1,29 @@
+name: Dedicated billing worker checks
+on:
+  pull_request:
+    branches: [master, main]
+permissions:
+  contents: read
+jobs:
+  billing-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build minimal worker image
+        run: docker build --pull --no-cache -f Dockerfile.billing-worker -t niziri-billing-worker:ci .
+      - name: Run isolated synthetic unit tests in exact image
+        run: |
+          docker run --rm --network none --entrypoint python -v "$PWD/tests/workers:/testdir:ro" niziri-billing-worker:ci -m unittest discover -s /testdir -p test_billing_worker_release_candidate.py -v
+      - name: Scan worker image for fixable high or critical vulnerabilities
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8
+        with:
+          image-ref: niziri-billing-worker:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
