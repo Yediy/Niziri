@@ -41,7 +41,6 @@ from uuid import UUID
 
 import asyncpg
 
-from app.config import settings
 from app.db import revenuecat_repository
 from app.observability import events as observability_events
 
@@ -140,11 +139,11 @@ def _emit_transition_event(result: revenuecat_repository.EntitlementProjection, 
 
 async def _process_lifecycle_event(
     pool: asyncpg.Pool, event: Dict[str, Any], event_type: str, environment: str, event_timestamp: datetime,
-    revenuecat_event_id: str,
+    revenuecat_event_id: str, entitlement_identifier: str,
 ) -> _Outcome:
     if event_type in _ENTITLEMENT_GATED_EVENT_TYPES:
         entitlement_ids = event.get("entitlement_ids") or []
-        if settings.revenuecat_entitlement_id not in entitlement_ids:
+        if entitlement_identifier not in entitlement_ids:
             # A real, durably-received event for a product/entitlement
             # this deployment does not treat as its premium
             # entitlement -- successfully processed as "nothing to do
@@ -179,7 +178,7 @@ async def _process_lifecycle_event(
             # the honest default there, and it has no access
             # consequence anyway since status is REVOKED either way.
             existing = await revenuecat_repository.get_entitlement(
-                pool, user_id, settings.revenuecat_entitlement_id, PROVIDER, environment,
+                pool, user_id, entitlement_identifier, PROVIDER, environment,
             )
             status = revenuecat_repository.REVOKED
             will_renew = existing["will_renew"] if existing is not None else True
@@ -189,7 +188,7 @@ async def _process_lifecycle_event(
             # notice) -- access is preserved through whatever
             # expiration was already projected; only will_renew flips.
             existing = await revenuecat_repository.get_entitlement(
-                pool, user_id, settings.revenuecat_entitlement_id, PROVIDER, environment,
+                pool, user_id, entitlement_identifier, PROVIDER, environment,
             )
             status = existing["status"] if existing is not None else revenuecat_repository.ACTIVE
             will_renew = False
@@ -216,7 +215,7 @@ async def _process_lifecycle_event(
         return _Outcome(status=revenuecat_repository.PROCESSED)
 
     result = await revenuecat_repository.apply_entitlement_projection(
-        pool, user_id=user_id, entitlement_identifier=settings.revenuecat_entitlement_id,
+        pool, user_id=user_id, entitlement_identifier=entitlement_identifier,
         provider=PROVIDER, status=status, effective_at=event_timestamp, expires_at=expires_at,
         will_renew=will_renew, environment=environment, source_event_id=revenuecat_event_id,
         provider_customer_id=provider_customer_id, last_provider_event_at=event_timestamp,
@@ -227,7 +226,7 @@ async def _process_lifecycle_event(
 
 async def _process_transfer(
     pool: asyncpg.Pool, event: Dict[str, Any], environment: Optional[str], event_timestamp: datetime,
-    revenuecat_event_id: str,
+    revenuecat_event_id: str, entitlement_identifier: str,
 ) -> _Outcome:
     """TRANSFER carries transferred_from/transferred_to (both always
     present -- enforced by the webhook route's own validation before
@@ -290,7 +289,7 @@ async def _process_transfer(
 
     for source_id in resolved_sources:
         result = await revenuecat_repository.apply_entitlement_projection(
-            pool, user_id=source_id, entitlement_identifier=settings.revenuecat_entitlement_id,
+            pool, user_id=source_id, entitlement_identifier=entitlement_identifier,
             provider=PROVIDER, status=revenuecat_repository.REVOKED, effective_at=event_timestamp,
             expires_at=event_timestamp, will_renew=False, environment=environment,
             source_event_id=revenuecat_event_id, provider_customer_id=str(source_id),
@@ -300,7 +299,7 @@ async def _process_transfer(
         any_applied = any_applied or result.applied
 
     dest_result = await revenuecat_repository.apply_entitlement_projection(
-        pool, user_id=destination_id, entitlement_identifier=settings.revenuecat_entitlement_id,
+        pool, user_id=destination_id, entitlement_identifier=entitlement_identifier,
         provider=PROVIDER, status=revenuecat_repository.ACTIVE, effective_at=event_timestamp,
         expires_at=expires_at, will_renew=True, environment=environment,
         source_event_id=revenuecat_event_id, provider_customer_id=str(destination_id),
@@ -312,11 +311,22 @@ async def _process_transfer(
     return _Outcome(status=revenuecat_repository.PROCESSED if any_applied else revenuecat_repository.STALE_IGNORED)
 
 
-async def process_webhook_event(pool: asyncpg.Pool, webhook_event_id: UUID) -> None:
+async def process_webhook_event(
+    pool: asyncpg.Pool, webhook_event_id: UUID, *, entitlement_identifier: Optional[str] = None,
+) -> None:
     """Called by app/workers/revenuecat_webhook_worker.py for each
     claimed `revenuecat_webhook` job. Re-running this for an
     already-PROCESSED event (a reclaimed/duplicate job -- see the
     webhook route's idempotent enqueue-by-event-id) is a safe no-op."""
+    # Existing API/tests use the application configuration. The standalone
+    # billing worker supplies the same explicit lookup key without loading
+    # unrelated API credentials and photo/email configuration.
+    if entitlement_identifier is None:
+        from app.config import settings
+        entitlement_identifier = settings.revenuecat_entitlement_id
+    if not entitlement_identifier.strip():
+        raise ValueError("Billing entitlement identifier must be nonempty")
+
     event_row = await revenuecat_repository.get_event(pool, webhook_event_id)
     if event_row is None:
         raise WebhookEventNotFoundError(webhook_event_id)
@@ -334,10 +344,10 @@ async def process_webhook_event(pool: asyncpg.Pool, webhook_event_id: UUID) -> N
 
     try:
         if event_type == TRANSFER_EVENT_TYPE:
-            outcome = await _process_transfer(pool, event, environment, event_timestamp, revenuecat_event_id)
+            outcome = await _process_transfer(pool, event, environment, event_timestamp, revenuecat_event_id, entitlement_identifier)
         else:
             outcome = await _process_lifecycle_event(
-                pool, event, event_type, environment, event_timestamp, revenuecat_event_id,
+                pool, event, event_type, environment, event_timestamp, revenuecat_event_id, entitlement_identifier,
             )
     except UnresolvableAppUserIdError:
         await revenuecat_repository.mark_event_result(
