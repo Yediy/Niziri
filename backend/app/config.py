@@ -72,6 +72,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_private_photo_beta(self):
+        from app.storage.google_private import validate_google_private
+        validate_google_private(self, api=True)
         from app.domain.photo_erasure_journal import validate_journal_settings
         journal_ready = validate_journal_settings(self)
         if self.private_photo_erasure_intake_enabled and not journal_ready:
@@ -90,7 +92,7 @@ class Settings(BaseSettings):
             or self.enable_docs
         ):
             raise ValueError("Private photo beta requires an isolated staging photo profile with docs and billing disabled")
-        if (
+        if self.storage_provider == "r2" and (
             self.r2_bucket != "niziri-analysis-staging-private"
             or not all((self.r2_account_id, self.r2_access_key_id, self.r2_secret_access_key))
         ):
@@ -189,6 +191,9 @@ class Settings(BaseSettings):
     # Object storage (Phase 6/7). All optional: an unconfigured
     # deployment must keep working unmodified for as long as
     # async_image_storage_enabled stays False below (the default).
+    storage_provider: Literal["r2", "gcs"] = "r2"
+    gcs_project: Optional[str] = None
+    gcs_bucket: Optional[str] = None
     r2_account_id: Optional[str] = None
     r2_access_key_id: Optional[str] = None
     r2_secret_access_key: Optional[str] = None

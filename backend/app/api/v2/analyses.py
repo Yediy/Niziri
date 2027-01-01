@@ -82,13 +82,17 @@ def _build_submission_service() -> AnalysisSubmissionService:
     from app.db.consent_repository import PRIVATE_PHOTO_POLICY_VERSION
 
     pool = get_db_pool()
-    object_storage = CloudflareR2ObjectStorage(
-        account_id=settings.r2_account_id or "",
-        access_key_id=settings.r2_access_key_id or "",
-        secret_access_key=settings.r2_secret_access_key or "",
-        bucket=settings.r2_bucket or "",
-        endpoint_url=settings.r2_endpoint,
-    )
+    if settings.storage_provider == "gcs":
+        from app.storage.gcs import GoogleCloudObjectStorage
+        object_storage = GoogleCloudObjectStorage(project=settings.gcs_project, bucket=settings.gcs_bucket)
+    else:
+        object_storage = CloudflareR2ObjectStorage(
+            account_id=settings.r2_account_id or "",
+            access_key_id=settings.r2_access_key_id or "",
+            secret_access_key=settings.r2_secret_access_key or "",
+            bucket=settings.r2_bucket or "",
+            endpoint_url=settings.r2_endpoint,
+        )
     return AnalysisSubmissionService(
         pool,
         usage_policy_service=UsagePolicyService(pool, build_entitlement_service(pool)),

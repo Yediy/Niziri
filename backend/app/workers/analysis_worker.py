@@ -256,6 +256,15 @@ async def run_forever(
             await asyncio.sleep(poll_interval_seconds)
 
 
+async def run_synthetic_batch(job_queue, execution_service, stop_event, *, max_jobs=8):
+    """A bounded Cloud Run Job: drain only ready work and return."""
+    if not 1 <= max_jobs <= 8:
+        raise ValueError("Invalid synthetic batch limit")
+    for _ in range(max_jobs):
+        if stop_event.is_set() or not await run_one_cycle(job_queue, execution_service):
+            return
+
+
 def _install_graceful_shutdown(stop_event: asyncio.Event) -> None:
     """SIGTERM (the signal a container/process manager sends for an
     ordinary graceful stop) and SIGINT (Ctrl-C during local dev) both
@@ -298,13 +307,17 @@ async def _main() -> None:
             journal = get_journal(settings)
             await journal.assert_available(pool)
         safety_engine = SafetyEngine()
-        object_storage = CloudflareR2ObjectStorage(
-            account_id=settings.r2_account_id,
-            access_key_id=settings.r2_access_key_id,
-            secret_access_key=settings.r2_secret_access_key,
-            bucket=settings.r2_bucket,
-            endpoint_url=settings.r2_endpoint,
-        )
+        if settings.storage_provider == "gcs":
+            from app.storage.gcs import GoogleCloudObjectStorage
+            object_storage = GoogleCloudObjectStorage(project=settings.gcs_project, bucket=settings.gcs_bucket)
+        else:
+            object_storage = CloudflareR2ObjectStorage(
+                account_id=settings.r2_account_id,
+                access_key_id=settings.r2_access_key_id,
+                secret_access_key=settings.r2_secret_access_key,
+                bucket=settings.r2_bucket,
+                endpoint_url=settings.r2_endpoint,
+            )
         execution_service = AnalysisExecutionService(
             pool,
             pipeline=FacialAnalysisPipeline(),
@@ -321,8 +334,11 @@ async def _main() -> None:
         stop_event = asyncio.Event()
         _install_graceful_shutdown(stop_event)
         logger.info("analysis_worker: starting main loop")
-        await run_forever(job_queue, execution_service, stop_event=stop_event,
-                          before_claim=(lambda: journal.assert_available(pool)) if journal else None)
+        if settings.storage_provider == "gcs":
+            await run_synthetic_batch(job_queue, execution_service, stop_event)
+        else:
+            await run_forever(job_queue, execution_service, stop_event=stop_event,
+                              before_claim=(lambda: journal.assert_available(pool)) if journal else None)
         logger.info("analysis_worker: graceful shutdown signal received, main loop exited")
     finally:
         # Executor lifecycle (System Integrity Gate V1, section 5):

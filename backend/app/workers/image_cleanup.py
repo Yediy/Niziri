@@ -126,13 +126,17 @@ async def _main() -> None:
             from app.domain.photo_erasure_journal import get_journal
             journal = get_journal(settings)
             await journal.assert_available(pool)
-        object_storage = CloudflareR2ObjectStorage(
-            account_id=settings.r2_account_id,
-            access_key_id=settings.r2_access_key_id,
-            secret_access_key=settings.r2_secret_access_key,
-            bucket=settings.r2_bucket,
-            endpoint_url=settings.r2_endpoint,
-        )
+        if settings.storage_provider == "gcs":
+            from app.storage.gcs import GoogleCloudObjectStorage
+            object_storage = GoogleCloudObjectStorage(project=settings.gcs_project, bucket=settings.gcs_bucket)
+        else:
+            object_storage = CloudflareR2ObjectStorage(
+                account_id=settings.r2_account_id,
+                access_key_id=settings.r2_access_key_id,
+                secret_access_key=settings.r2_secret_access_key,
+                bucket=settings.r2_bucket,
+                endpoint_url=settings.r2_endpoint,
+            )
         image_store = EphemeralAnalysisImageStore(object_storage)
         result = await run_cleanup_sweep(
             pool, image_store,

@@ -1,5 +1,6 @@
 """Runtime configuration limited to image jobs; never bootstraps API settings."""
 from urllib.parse import urlsplit
+from typing import Literal
 
 import asyncpg
 from pydantic import Field, SecretStr, model_validator
@@ -11,10 +12,13 @@ class ImageWorkerSettings(BaseSettings):
 
     environment: str = "development"
     database_url: str = Field(repr=False)
-    r2_account_id: str
-    r2_access_key_id: str = Field(repr=False)
-    r2_secret_access_key: str = Field(repr=False)
-    r2_bucket: str
+    storage_provider: Literal["r2", "gcs"] = "r2"
+    gcs_project: str | None = None
+    gcs_bucket: str | None = None
+    r2_account_id: str | None = None
+    r2_access_key_id: str | None = Field(default=None, repr=False)
+    r2_secret_access_key: str | None = Field(default=None, repr=False)
+    r2_bucket: str | None = None
     r2_endpoint: str | None = None
     private_photo_beta: bool = False
     photo_erasure_database_url: str | None = Field(default=None, repr=False)
@@ -32,6 +36,8 @@ class ImageWorkerSettings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_worker_inputs(self):
+        from app.storage.google_private import validate_google_private
+        validate_google_private(self)
         from app.domain.photo_erasure_journal import validate_journal_settings
         journal_ready = validate_journal_settings(self)
         if self.photo_erasure_database_url and not journal_ready:
@@ -55,7 +61,7 @@ class ImageWorkerSettings(BaseSettings):
             raise ValueError("DATABASE_URL must be an asyncpg PostgreSQL DSN with host and database")
         for field in ("r2_account_id", "r2_access_key_id", "r2_secret_access_key", "r2_bucket"):
             value = getattr(self, field)
-            if not value.strip() or value != value.strip():
+            if self.storage_provider == "r2" and (not value or not value.strip() or value != value.strip()):
                 raise ValueError(f"{field.upper()} must not be blank or padded")
         if self.r2_endpoint is not None:
             endpoint = urlsplit(self.r2_endpoint)
