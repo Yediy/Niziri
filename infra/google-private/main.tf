@@ -45,6 +45,7 @@ locals {
     "jwt"            = ["api"]
     "delivery"       = ["api"]
     "gateway"        = ["api", "gateway"]
+    "gateway-basic"  = ["gateway"]
   }
   secret_grants = flatten([
     for secret, identities in local.secrets : [
