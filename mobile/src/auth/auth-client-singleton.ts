@@ -45,3 +45,4 @@ const coordinator = createRefreshCoordinator({
 });
 
 export const authorizedRequest = coordinator.authorizedRequest;
+export const settlePendingRefresh = coordinator.settlePendingRefresh;

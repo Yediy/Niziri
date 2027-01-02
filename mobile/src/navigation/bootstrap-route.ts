@@ -78,7 +78,7 @@ export function resolveBootstrapRoute(input: BootstrapInput): BootstrapRoute {
     return "loading";
   }
 
-  if (!input.consent.data.has_valid_consent) {
+  if (!input.consent.data.has_valid_consent && input.consent.data.required_policy_version !== "2.0") {
     return "onboarding-consent";
   }
   if (!input.profile.data.profile_set) {

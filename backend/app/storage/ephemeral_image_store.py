@@ -56,10 +56,15 @@ class EphemeralAnalysisImageStore:
         return f"ephemeral-analysis/{region}/{now.year:04d}/{now.month:02d}/{now.day:02d}/{random_id}"
 
     async def store(self, image_bytes: bytes, *, region: str = "global", content_type: str = "image/jpeg") -> StoredImage:
-        key = self._generate_key(region)
-        await self._storage.put(key, image_bytes, content_type=content_type)
-        expires_at = datetime.now(timezone.utc) + self._retention
-        return StoredImage(object_key=key, expires_at=expires_at)
+        reserved = self.reserve(region=region)
+        await self.put_reserved(reserved, image_bytes, content_type=content_type)
+        return reserved
+
+    def reserve(self, *, region: str = "global") -> StoredImage:
+        return StoredImage(self._generate_key(region), datetime.now(timezone.utc) + self._retention)
+
+    async def put_reserved(self, reserved: StoredImage, image_bytes: bytes, *, content_type: str = "image/jpeg") -> None:
+        await self._storage.put(reserved.object_key, image_bytes, content_type=content_type)
 
     async def retrieve(self, object_key: str) -> bytes:
         return await self._storage.get(object_key)

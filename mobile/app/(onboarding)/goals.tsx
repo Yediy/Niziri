@@ -4,6 +4,7 @@ import { Text } from "react-native";
 
 import { Button } from "@/components/button";
 import { CheckboxRow } from "@/components/checkbox-row";
+import { OnboardingErasure } from "@/components/onboarding-erasure";
 import { Screen } from "@/components/screen";
 import { SKIN_GOAL_OPTIONS, type SkinGoalId } from "@/constants/goals";
 import { useOnboardingForm } from "@/profile/onboarding-form-context";
@@ -37,6 +38,7 @@ export default function OnboardingGoals() {
       ))}
 
       <Button label="Continue" onPress={() => router.push("/(onboarding)/constraints")} />
+      <OnboardingErasure />
     </Screen>
   );
 }

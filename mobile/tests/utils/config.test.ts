@@ -48,3 +48,36 @@ describe("API_BASE_URL production HTTPS enforcement", () => {
     expect(() => require("@/constants/config")).toThrow(/EXPO_PUBLIC_API_BASE_URL/);
   });
 });
+
+describe("private erasure config", () => {
+  const keys = [
+    "EXPO_PUBLIC_API_BASE_URL", "EXPO_PUBLIC_PHOTO_ANALYSIS_ENABLED",
+    "EXPO_PUBLIC_PRIVATE_PHOTO_ERASURE_ENABLED", "EXPO_PUBLIC_REVENUECAT_ENABLED",
+  ];
+  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  afterEach(() => {
+    for (const key of keys) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    jest.resetModules();
+  });
+  it("requires both private build flags, no billing, and an HTTPS origin rather than a URL path", () => {
+    process.env.EXPO_PUBLIC_API_BASE_URL = "https://test.invalid";
+    process.env.EXPO_PUBLIC_PHOTO_ANALYSIS_ENABLED = "true";
+    delete process.env.EXPO_PUBLIC_REVENUECAT_ENABLED;
+    delete process.env.EXPO_PUBLIC_PRIVATE_PHOTO_ERASURE_ENABLED;
+    jest.resetModules();
+    expect(require("@/constants/config").PRIVATE_PHOTO_ERASURE_ENABLED).toBe(false);
+    process.env.EXPO_PUBLIC_PRIVATE_PHOTO_ERASURE_ENABLED = "true";
+    jest.resetModules();
+    expect(require("@/constants/config").PRIVATE_PHOTO_ERASURE_ENABLED).toBe(true);
+    process.env.EXPO_PUBLIC_REVENUECAT_ENABLED = "true";
+    jest.resetModules();
+    expect(require("@/constants/config").PRIVATE_PHOTO_ERASURE_ENABLED).toBe(false);
+    delete process.env.EXPO_PUBLIC_REVENUECAT_ENABLED;
+    process.env.EXPO_PUBLIC_API_BASE_URL = "https://test.invalid/path";
+    jest.resetModules();
+    expect(require("@/constants/config").PRIVATE_PHOTO_ERASURE_ENABLED).toBe(false);
+  });
+});

@@ -57,10 +57,10 @@ function productionSafeOptionalUrl(raw: string | undefined): string | undefined 
   return raw;
 }
 
-export const PRIVACY_POLICY_URL = productionSafeOptionalUrl(process.env.EXPO_PUBLIC_PRIVACY_POLICY_URL);
-export const TERMS_URL = productionSafeOptionalUrl(process.env.EXPO_PUBLIC_TERMS_URL);
-export const SUPPORT_URL = productionSafeOptionalUrl(process.env.EXPO_PUBLIC_SUPPORT_URL);
-export const ACCOUNT_DELETION_URL = productionSafeOptionalUrl(process.env.EXPO_PUBLIC_ACCOUNT_DELETION_URL);
+export const PRIVACY_POLICY_URL = productionSafeOptionalUrl(process.env.EXPO_PUBLIC_PRIVACY_POLICY_URL) ?? "https://niziri.com/privacy";
+export const TERMS_URL = productionSafeOptionalUrl(process.env.EXPO_PUBLIC_TERMS_URL) ?? "https://niziri.com/terms";
+export const SUPPORT_URL = productionSafeOptionalUrl(process.env.EXPO_PUBLIC_SUPPORT_URL) ?? "https://niziri.com/contact";
+export const ACCOUNT_DELETION_URL = productionSafeOptionalUrl(process.env.EXPO_PUBLIC_ACCOUNT_DELETION_URL) ?? "https://niziri.com/account-deletion";
 
 /**
  * RevenueCat mobile configuration (Mobile C2). Every value here is a
@@ -79,3 +79,21 @@ export const REVENUECAT_ENABLED = process.env.EXPO_PUBLIC_REVENUECAT_ENABLED ===
 export const REVENUECAT_IOS_API_KEY = process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY;
 export const REVENUECAT_ANDROID_API_KEY = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY;
 export const REVENUECAT_ENTITLEMENT_ID = process.env.EXPO_PUBLIC_REVENUECAT_ENTITLEMENT_ID || "premium";
+
+// Fail closed: the private photo candidate must be explicitly enabled.
+export const PHOTO_ANALYSIS_ENABLED = process.env.EXPO_PUBLIC_PHOTO_ANALYSIS_ENABLED === "true";
+
+// Native private QA only. No checked-in release profile enables it.
+// The server must separately advertise and enforce its erasure capability.
+function isHttpsOrigin(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" && parsed.origin === value;
+  } catch {
+    return false;
+  }
+}
+export const PRIVATE_PHOTO_ERASURE_ENABLED =
+  PHOTO_ANALYSIS_ENABLED && !REVENUECAT_ENABLED &&
+  process.env.EXPO_PUBLIC_PRIVATE_PHOTO_ERASURE_ENABLED === "true" &&
+  isHttpsOrigin(API_BASE_URL);

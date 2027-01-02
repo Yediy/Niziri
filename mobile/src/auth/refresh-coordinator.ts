@@ -137,7 +137,13 @@ export function createRefreshCoordinator(deps: RefreshCoordinatorDeps) {
     }
   }
 
-  return { authorizedRequest, refreshOnce };
+  // Erasure has already revoked the account; allow a refresh begun before
+  // that commit to settle before removing the final local token pair.
+  async function settlePendingRefresh(): Promise<void> {
+    if (inFlightRefresh) await inFlightRefresh.catch(() => undefined);
+  }
+
+  return { authorizedRequest, refreshOnce, settlePendingRefresh };
 }
 
 function withBearer(options: RequestOptions, accessToken: string): RequestOptions {

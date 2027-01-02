@@ -1,6 +1,6 @@
-from typing import List, Optional
+from typing import List, Literal, Optional
 
-from pydantic import model_validator
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Values that must never appear in a production DATABASE_URL -- every
@@ -51,9 +51,69 @@ _PLACEHOLDER_R2_MARKERS = ("changeme", "your-", "placeholder", "example")
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     environment: str = "development"
+    # Account-only clients are not a security boundary. In beta, the
+    # server must refuse face-image submissions even from older apps.
+    account_only_beta: bool = False
+    # Independently enable current Terms/Privacy and adult attestation
+    # for account-only release candidates. Do not enable photo processing
+    # or billing just to enforce signup policy. Legacy beta clients retain
+    # their existing signup contract until the operator opts into this.
+    require_current_account_policy: bool = False
+
+    private_photo_beta: bool = False
+    private_photo_erasure_intake_enabled: bool = False
+    private_photo_gateway_token: Optional[SecretStr] = None
+    photo_erasure_journal_url: Optional[SecretStr] = None
+    photo_erasure_journal_key: Optional[SecretStr] = None
+    photo_erasure_journal_identity: Optional[str] = None
+
+    @model_validator(mode="after")
+    def validate_private_photo_beta(self):
+        from app.domain.photo_erasure_journal import validate_journal_settings
+        journal_ready = validate_journal_settings(self)
+        if self.private_photo_erasure_intake_enabled and not journal_ready:
+            raise ValueError("Photo erasure intake requires an independent restore journal")
+        if journal_ready and not self.private_photo_beta:
+            raise ValueError("Restore journal is only supported by the private photo candidate")
+        if not self.private_photo_beta:
+            if self.private_photo_erasure_intake_enabled:
+                raise ValueError("Photo erasure intake cannot run outside the private QA profile")
+            return self
+        if (
+            self.environment != "staging"
+            or self.account_only_beta
+            or not self.async_image_storage_enabled
+            or self.revenuecat_billing_enabled
+            or self.enable_docs
+        ):
+            raise ValueError("Private photo beta requires an isolated staging photo profile with docs and billing disabled")
+        if (
+            self.r2_bucket != "niziri-analysis-staging-private"
+            or not all((self.r2_account_id, self.r2_access_key_id, self.r2_secret_access_key))
+        ):
+            raise ValueError("Private photo beta requires credentials for the isolated staging R2 bucket")
+        token = self.private_photo_gateway_token
+        value = token.get_secret_value() if token else ""
+        if len(value) < 32 or not value.isascii() or any(c.isspace() for c in value):
+            raise ValueError("Private photo beta requires a valid server-side gateway token")
+        return self
+
+    @model_validator(mode="after")
+    def validate_current_account_policy(self):
+        if self.require_current_account_policy and (
+            self.private_photo_beta
+            or not self.account_only_beta
+            or self.async_image_storage_enabled
+            or self.revenuecat_billing_enabled
+        ):
+            raise ValueError(
+                "Current account policy requires non-private account-only mode "
+                "with image storage and billing disabled"
+            )
+        return self
 
     jwt_secret: str
     redis_url: str
@@ -156,6 +216,13 @@ class Settings(BaseSettings):
     # infrastructure.
     launch_home_region: str = "us-east"
     launch_cell_id: str = "use1-001"
+
+    # Product formulations vary by market. This is an explicit
+    # deployment audience, not the data-center region or a guessed user
+    # location. "global" preserves the existing fail-closed discovery
+    # scope; only a US-scoped deployment may deliberately use "us".
+    # Other specific markets need a reviewed data/config extension.
+    catalog_market_or_region: Literal["global", "us"] = "global"
 
     # RevenueCat billing synchronization (see BILLING_ARCHITECTURE.md).
     # Defaults False/unset -- an unconfigured deployment keeps using

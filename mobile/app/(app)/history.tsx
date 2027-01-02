@@ -83,7 +83,7 @@ export default function History() {
             <View style={{ paddingVertical: 16 }}>
               <LoadingState label="Loading more…" />
             </View>
-          ) : null
+          ) : undefined
         }
       />
     </Screen>

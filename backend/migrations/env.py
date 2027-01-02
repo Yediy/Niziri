@@ -1,6 +1,7 @@
 from logging.config import fileConfig
 from sqlalchemy import engine_from_config
 from sqlalchemy import pool
+from sqlalchemy.engine import make_url
 from alembic import context
 
 config = context.config
@@ -14,8 +15,17 @@ if config.config_file_name is not None:
 target_metadata = None
 
 
+def migration_url():
+    url = make_url(config.get_main_option("sqlalchemy.url"))
+    # SQLAlchemy 2.1 defaults to psycopg 3 for bare PostgreSQL URLs.
+    # This migration image ships psycopg2; leave explicit dialects intact.
+    if url.drivername in {"postgresql", "postgres"}:
+        return url.set(drivername="postgresql+psycopg2")
+    return url
+
+
 def run_migrations_offline() -> None:
-    url = config.get_main_option("sqlalchemy.url")
+    url = migration_url()
     context.configure(
         url=url,
         target_metadata=target_metadata,
@@ -27,8 +37,10 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
+    section = config.get_section(config.config_ini_section, {})
+    section["sqlalchemy.url"] = migration_url()
     connectable = engine_from_config(
-        config.get_section(config.config_ini_section, {}),
+        section,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )

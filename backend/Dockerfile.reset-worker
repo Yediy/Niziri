@@ -1,0 +1,25 @@
+# syntax=docker/dockerfile:1
+# Build with backend/ as the context. No API server or vision libraries.
+FROM python:3.11-slim@sha256:9534e5a8e315485d4061ed659af0fd78a284c015f9b73661b41d6bab25604534 AS builder
+WORKDIR /build
+COPY requirements-reset-worker.txt .
+RUN python -m pip install --no-cache-dir --only-binary=:all: --prefix=/install -r requirements-reset-worker.txt
+
+FROM python:3.11-slim@sha256:9534e5a8e315485d4061ed659af0fd78a284c015f9b73661b41d6bab25604534
+RUN apt-get update && apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 1000 --shell /usr/sbin/nologin appuser
+COPY --from=builder /install /usr/local
+RUN find /usr/local/lib/python3.11/site-packages -maxdepth 1 \
+        \( -iname 'pip' -o -iname 'pip-*' -o -iname 'setuptools' -o -iname 'setuptools-*' \
+           -o -iname 'wheel' -o -iname 'wheel-*' -o -iname 'pkg_resources' \
+           -o -iname '_distutils_hack' -o -iname 'distutils-precedence.pth' \) \
+        -exec rm -rf {} + \
+    && rm -f /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.11 /usr/local/bin/wheel
+
+WORKDIR /app
+COPY app ./app
+USER appuser
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 ENABLE_DOCS=false
+
+CMD ["python", "-m", "app.workers.password_reset_email_worker"]

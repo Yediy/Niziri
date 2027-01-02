@@ -23,6 +23,7 @@ export type ProfileUpdateInput = Omit<Profile, "profile_set">;
 export type ConsentStatus = {
   consent_type: string;
   required_policy_version: string;
+  photo_account_erasure_available?: boolean;
   has_valid_consent: boolean;
 };
 

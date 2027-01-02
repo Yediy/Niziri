@@ -25,6 +25,7 @@ after it's no longer needed.
 """
 import asyncio
 import logging
+import signal
 from datetime import datetime, timezone
 
 from app.domain.transactional_email import TransactionalEmailError, TransactionalEmailService
@@ -152,28 +153,40 @@ async def run_one_cycle(
 async def run_forever(
     job_queue: JobQueue, pool, email_service: TransactionalEmailService, delivery_encryption_key: str,
     *, poll_interval_seconds: float = EMPTY_QUEUE_POLL_INTERVAL_SECONDS,
+    stop_event: asyncio.Event | None = None,
 ) -> None:
-    while True:
+    stop_event = stop_event if stop_event is not None else asyncio.Event()
+    while not stop_event.is_set():
         claimed = await run_one_cycle(job_queue, pool, email_service, delivery_encryption_key)
         if not claimed:
-            await asyncio.sleep(poll_interval_seconds)
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=poll_interval_seconds)
+            except asyncio.TimeoutError:
+                pass
 
 
 async def _main() -> None:
-    from app.config import settings
-    from app.db.connection import close_db_pool, get_db_pool, init_db_pool
+    from app.workers.reset_worker_settings import ResetWorkerSettings
     from app.domain.transactional_email import build_transactional_email_service
     from app.queue.postgres_queue import PostgresJobQueue
 
-    await init_db_pool()
+    settings = ResetWorkerSettings()
+    pool = await settings.open_pool()
     try:
-        pool = get_db_pool()
         job_queue = PostgresJobQueue(pool)
-        email_service = build_transactional_email_service()
+        email_service = build_transactional_email_service(settings)
+        stop_event = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                loop.add_signal_handler(sig, stop_event.set)
+            except NotImplementedError:
+                pass
         logger.info("password_reset_email_worker: starting main loop")
-        await run_forever(job_queue, pool, email_service, settings.password_reset_email_delivery_key)
+        await run_forever(job_queue, pool, email_service, settings.password_reset_email_delivery_key, stop_event=stop_event)
+        logger.info("password_reset_email_worker: graceful shutdown complete")
     finally:
-        await close_db_pool()
+        await pool.close()
 
 
 if __name__ == "__main__":

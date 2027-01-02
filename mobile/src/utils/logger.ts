@@ -19,6 +19,7 @@ const REDACTED_KEYS = [
   "refresh_token",
   "refreshtoken",
   "authorization",
+  "receipt",
   "allerg",
   "pregnan",
   "nursing",

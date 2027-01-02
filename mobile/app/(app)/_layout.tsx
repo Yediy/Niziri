@@ -4,6 +4,7 @@ import React from "react";
 import { ErrorState } from "@/components/error-state";
 import { useBootstrapRoute } from "@/hooks/use-bootstrap-route";
 import { LoadingState } from "@/components/loading-state";
+import { SignedOutRedirect } from "@/navigation/signed-out-redirect";
 
 /** Defense in depth beyond app/index.tsx: reaching any (app) screen
  * while not actually past every onboarding gate (e.g. a deep link,
@@ -25,6 +26,9 @@ export default function AppLayout() {
   }
   if (route === "bootstrap-error") {
     return <ErrorState error={error} onRetry={retry} />;
+  }
+  if (route === "public") {
+    return <SignedOutRedirect />;
   }
   if (route !== "app") {
     return <Redirect href="/" />;

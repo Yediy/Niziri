@@ -75,6 +75,16 @@ describe("resolveBootstrapRoute", () => {
     ).toBe("onboarding-consent");
   });
 
+  it("lets a user who declines optional photo consent still use their account", () => {
+    expect(
+      resolveBootstrapRoute({
+        session: { status: "AUTHENTICATED" },
+        consent: loadedConsent({ ...missingConsent, required_policy_version: "2.0" }),
+        profile: loadedProfile(completeProfile),
+      }),
+    ).toBe("app");
+  });
+
   it("routes to onboarding-profile when consent is fine but profile was never set", () => {
     expect(
       resolveBootstrapRoute({

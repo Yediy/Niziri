@@ -70,6 +70,7 @@ from uuid import UUID
 
 import asyncpg
 
+from app.config import settings
 from app.cv.pipeline import FacialAnalysisPipeline
 from app.db.user_constraint_repository import get_unresolved_constraint_flags
 from app.domain.entitlement import UsagePolicyService
@@ -223,6 +224,7 @@ async def compute_analysis(
         pool, plan, recommendation_constraints,
         product_matching_service=product_matching_service,
         safety_engine=safety_engine,
+        market_or_region=settings.catalog_market_or_region,
     )
 
     return AnalysisResult(

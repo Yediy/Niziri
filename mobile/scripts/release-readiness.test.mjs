@@ -129,3 +129,12 @@ test("EAS profiles must bind explicitly to matching environments", () => {
 
   assert.ok(errors.some((value) => value.includes("build.production.environment")));
 });
+
+test("production release rejects private erasure flag from runtime or profile config", () => {
+  const env = validEnv();
+  env.EXPO_PUBLIC_PRIVATE_PHOTO_ERASURE_ENABLED = "true";
+  assert.match(validateReleaseReadiness({appConfig: validAppConfig(), easConfig: validEasConfig(), env}).join("\n"), /Private photo-account erasure/);
+  const easConfig = validEasConfig();
+  easConfig.build.production.env = { EXPO_PUBLIC_PRIVATE_PHOTO_ERASURE_ENABLED: "true" };
+  assert.match(validateReleaseReadiness({appConfig: validAppConfig(), easConfig, env: validEnv()}).join("\n"), /Private photo-account erasure/);
+});

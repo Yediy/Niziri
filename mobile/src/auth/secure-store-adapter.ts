@@ -16,16 +16,19 @@ export type SecureStoreAdapter = {
   deleteItem(key: string): Promise<void>;
 };
 
-export function createExpoSecureStoreAdapter(): SecureStoreAdapter {
+export function createExpoSecureStoreAdapter(deviceOnly = false): SecureStoreAdapter {
+  const options = deviceOnly ? { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY } : undefined;
   return {
     async getItem(key) {
-      return SecureStore.getItemAsync(key);
+      return options ? SecureStore.getItemAsync(key, options) : SecureStore.getItemAsync(key);
     },
     async setItem(key, value) {
-      await SecureStore.setItemAsync(key, value);
+      if (options) await SecureStore.setItemAsync(key, value, options);
+      else await SecureStore.setItemAsync(key, value);
     },
     async deleteItem(key) {
-      await SecureStore.deleteItemAsync(key);
+      if (options) await SecureStore.deleteItemAsync(key, options);
+      else await SecureStore.deleteItemAsync(key);
     },
   };
 }

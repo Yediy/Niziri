@@ -25,18 +25,10 @@ own happy path did not previously cover, plus one concurrency gap.
     releases it, since the caller never gets an analysis_request to
     key a later release off of). Now wrapped: any exception here
     releases the reservation before propagating.
-  - The image is uploaded to ephemeral storage *before* the atomic
-    mark_queued()+enqueue() transaction; if that transaction fails
-    after a successful upload, the object would otherwise be orphaned
-    (no DB reference for the cleanup sweeper to find, since mark_queued
-    -- the only thing that would have written image_object_key/
-    image_expires_at -- is exactly what didn't commit). Compensation:
-    attempt immediate deletion; if that succeeds, nothing durable to
-    clean up. If deletion itself fails (storage unavailable), the
-    image reference is written directly (independent of the failed
-    transaction) so find_overdue_ephemeral_images() -- the sweeper --
-    can recover it once image_expires_at passes. Either way, the
-    reservation is released and the request marked FAILED, best-effort.
+  - The random image reference commits before any object-storage PUT.
+    An ambiguous PUT failure, cancellation, or enqueue failure cannot
+    leave a newly written object without its database cleanup pointer.
+    Only a confirmed deletion permits clearing that pointer.
   - Two truly concurrent first-time submissions for the same
     request_id: usage_repository.reserve()'s advisory-lock + UNIQUE
     (request_id) semantics correctly serialize them so only one gets a
@@ -114,6 +106,14 @@ MAX_ANALYSIS_BASE64_CHARS = 4_000_000
 MAX_ANALYSIS_DECODED_BYTES = 3_000_000
 MAX_ANALYSIS_IMAGE_LONG_EDGE = 2048
 MAX_ANALYSIS_IMAGE_PIXELS = 4_194_304
+# Same formats as the first-party web picker. Mobile converts to JPEG.
+# Passing these formats to Pillow restricts which parsers it invokes;
+# an unsupported file is rejected before storage (including TIFF/GIF).
+ANALYSIS_IMAGE_CONTENT_TYPES = {
+    "JPEG": "image/jpeg",
+    "PNG": "image/png",
+    "WEBP": "image/webp",
+}
 
 
 class AsyncImageStorageDisabledError(Exception):
@@ -150,28 +150,32 @@ class ImagePayloadTooLargeError(Exception):
     to have sent. The v2 HTTP layer maps this to 413."""
 
 
-def _reject_oversized_dimensions(image_bytes: bytes) -> None:
-    """Cheap, header-only image validation (section 7C). `Image.open()`
-    reads only the header to populate `.size`/`.format` -- it never
-    decompresses pixel data, unlike the CV worker's own
-    `cv2.imdecode()` later in the pipeline (RAW_IMAGE_LIFECYCLE.md).
-    Running this at submission time, before the image is ever stored
-    or enqueued, means a malformed or oversized image is rejected
-    synchronously with a safe client response instead of failing
-    asynchronously inside a worker job. Never surfaces the underlying
-    Pillow/decoder exception text -- only this module's own
-    InvalidImageError message does."""
+def _validate_image_header(image_bytes: bytes) -> str:
+    """Bounded header/integrity check, not full pixel decompression.
+    Restrict decoders to the documented still-image formats before
+    opening untrusted content, disallow animation/multiple frames and
+    return the detected media type for storage. Never surface underlying
+    decoder exception text (which may include user data).
+    """
     try:
-        with PILImage.open(io.BytesIO(image_bytes)) as img:
+        with PILImage.open(
+            io.BytesIO(image_bytes), formats=list(ANALYSIS_IMAGE_CONTENT_TYPES)
+        ) as img:
             width, height = img.size
+            if not (0 < width <= MAX_ANALYSIS_IMAGE_LONG_EDGE
+                    and 0 < height <= MAX_ANALYSIS_IMAGE_LONG_EDGE):
+                raise InvalidImageError("image dimensions exceed the maximum allowed size")
+            if width * height > MAX_ANALYSIS_IMAGE_PIXELS:
+                raise InvalidImageError("image pixel count exceeds the maximum allowed size")
+            if img.format not in ANALYSIS_IMAGE_CONTENT_TYPES or getattr(img, "n_frames", 1) != 1:
+                raise InvalidImageError("only single-frame JPEG, PNG or WebP images are supported")
+            content_type = ANALYSIS_IMAGE_CONTENT_TYPES[img.format]
             img.verify()
-    except Exception as e:
-        raise InvalidImageError("image_base64 does not decode to a supported image") from e
-
-    if width > MAX_ANALYSIS_IMAGE_LONG_EDGE or height > MAX_ANALYSIS_IMAGE_LONG_EDGE:
-        raise InvalidImageError("image dimensions exceed the maximum allowed size")
-    if width * height > MAX_ANALYSIS_IMAGE_PIXELS:
-        raise InvalidImageError("image pixel count exceeds the maximum allowed size")
+    except InvalidImageError:
+        raise
+    except Exception:
+        raise InvalidImageError("image_base64 does not decode to a supported image") from None
+    return content_type
 
 
 @dataclass(frozen=True)
@@ -194,12 +198,14 @@ class AnalysisSubmissionService:
         image_store: EphemeralAnalysisImageStore,
         job_queue: JobQueue,
         async_image_storage_enabled: bool,
+        required_policy_version: Optional[str] = None,
     ):
         self._pool = pool
         self._usage_policy_service = usage_policy_service
         self._image_store = image_store
         self._job_queue = job_queue
         self._async_image_storage_enabled = async_image_storage_enabled
+        self._required_policy_version = required_policy_version
 
     async def submit(
         self,
@@ -218,11 +224,12 @@ class AnalysisSubmissionService:
 
         from app.db.consent_repository import REQUIRED_CONSENT_TYPE, REQUIRED_POLICY_VERSION, has_valid_consent
 
-        if not await has_valid_consent(self._pool, user_id, REQUIRED_CONSENT_TYPE, REQUIRED_POLICY_VERSION):
+        version = self._required_policy_version or REQUIRED_POLICY_VERSION
+        if not await has_valid_consent(self._pool, user_id, REQUIRED_CONSENT_TYPE, version):
             observability_events.analysis_submission(
                 request_id=request_id, user_id=str(user_id), outcome="CONSENT_REQUIRED",
             )
-            raise ConsentRequiredError(REQUIRED_POLICY_VERSION)
+            raise ConsentRequiredError(version)
 
         # Idempotent submit (Phase 23): a retried POST with a
         # request_id that already has a durable analysis_requests row
@@ -289,7 +296,7 @@ class AnalysisSubmissionService:
             raise ImagePayloadTooLargeError("decoded image exceeds the maximum allowed size")
 
         try:
-            _reject_oversized_dimensions(image_bytes)
+            content_type = _validate_image_header(image_bytes)
         except InvalidImageError:
             await self._usage_policy_service.release_reservation(user_id, reservation.id)
             observability_events.analysis_submission(
@@ -311,13 +318,20 @@ class AnalysisSubmissionService:
             observability_events.analysis_submission(request_id=request_id, user_id=str(user_id), outcome="ERROR")
             raise
 
+        stored = self._image_store.reserve(region=region)
         try:
-            stored = await self._image_store.store(image_bytes, region=region)
+            # Pre-commit the random key before R2 sees any bytes. A
+            # crash after PUT but before enqueue, or a lost PUT response,
+            # still leaves a durable cleanup pointer.
+            await analysis_repository.record_ephemeral_image_reference(
+                self._pool, user_id, req["id"],
+                image_object_key=stored.object_key, image_expires_at=stored.expires_at,
+            )
+            await self._image_store.put_reserved(stored, image_bytes, content_type=content_type)
         except Exception:
-            # Storage is down -- nothing durable to retry from yet
-            # (Phase 23's own submission attempt failed outright), so
-            # release the slot and mark the request FAILED rather than
-            # leaving it stuck in RECEIVED forever.
+            # A failed response is not proof the object is absent. Keep
+            # the pointer for the worker to retry at expiry instead of
+            # clearing it after an immediate, potentially racing HEAD.
             await self._usage_policy_service.release_reservation(user_id, reservation.id)
             await analysis_repository.mark_failed(self._pool, user_id, req["id"], "IMAGE_STORAGE_UNAVAILABLE")
             observability_events.analysis_submission(request_id=request_id, user_id=str(user_id), outcome="ERROR")
@@ -361,39 +375,26 @@ class AnalysisSubmissionService:
             confirmed_deleted = await self._image_store.delete_if_confirmed(stored.object_key)
         except Exception:
             logger.warning(
-                "analysis_submission: orphan-cleanup delete raised for object_key=%s (analysis_request_id=%s)",
-                stored.object_key, analysis_request_id, exc_info=True,
+                "analysis_submission: orphan-cleanup delete raised (analysis_request_id=%s)",
+                analysis_request_id,
             )
 
-        if not confirmed_deleted:
-            # Preserve the reference *outside* the transaction that
-            # just failed, so the cleanup sweeper (driven purely by
-            # image_expires_at, independent of this request's status)
-            # can recover it later. A safe, honest "cleanup pending" --
-            # never silently forgotten.
+        if confirmed_deleted:
             try:
-                await analysis_repository.record_ephemeral_image_reference(
-                    self._pool, user_id, analysis_request_id,
-                    image_object_key=stored.object_key, image_expires_at=stored.expires_at,
-                )
-                logger.warning(
-                    "analysis_submission: enqueue failed after upload, object_key=%s left for cleanup sweeper "
-                    "(analysis_request_id=%s)",
-                    stored.object_key, analysis_request_id,
-                )
+                await analysis_repository.clear_image_reference(self._pool, analysis_request_id)
             except Exception:
-                logger.error(
-                    "analysis_submission: could not even record the orphaned image reference for object_key=%s "
-                    "(analysis_request_id=%s) -- object may be unrecoverable by the sweeper",
-                    stored.object_key, analysis_request_id, exc_info=True,
-                )
+                # Keeping a reference to already-absent storage is safe:
+                # the expiry worker can retry and confirm absence.
+                logger.warning("analysis_submission: confirmed orphan deletion; reference cleanup pending")
+        else:
+            logger.warning("analysis_submission: orphan deletion not confirmed; pre-recorded reference retained")
 
         try:
             await self._usage_policy_service.release_reservation(user_id, reservation_id)
         except Exception:
             logger.error(
                 "analysis_submission: could not release usage reservation for analysis_request_id=%s",
-                analysis_request_id, exc_info=True,
+                analysis_request_id,
             )
 
         try:
@@ -401,7 +402,7 @@ class AnalysisSubmissionService:
         except Exception:
             logger.error(
                 "analysis_submission: could not mark analysis_request_id=%s FAILED after enqueue failure",
-                analysis_request_id, exc_info=True,
+                analysis_request_id,
             )
 
     async def _await_concurrent_replay(

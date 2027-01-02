@@ -1,0 +1,2 @@
+# Billing consumer only. Keep pin aligned with requirements.txt.
+asyncpg==0.29.0
